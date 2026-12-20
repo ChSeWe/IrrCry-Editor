@@ -3,7 +3,7 @@
 ![IrrCry Editor Symbol](./doc/IrrCryEditorIcon.png "IrrCry Editor")
 
 ## Why Creating IrrCryEditor?
-***IrrCry Editor*** was created to create games for older hardware, e.g. Nvidia Kepler architecture. Created by 3 AI's: Chatgpt (free tier), gemini 4 hydrogen (Google AI Studio, free tier) and glm 5.3 (free tier) and used on Windows 11.
+The ***IrrCry Editor***  was created to develop games for older hardware, such as the Nvidia Kepler architecture. It was created using three AI models: ChatGPT (free tier), Gemini 4 Hydrogen (Google AI Studio, free tier) and GLM 5.3 (free tier), it is used on Windows 11.
 
 ## What it can do:
 
@@ -25,6 +25,6 @@ You can customize it and build it to ***your*** needs.
 I build it for my own needs, the 2,5 ghz intel core i5 and nivida geforce gt 650m. Year, my laptop ***is OLD! So what!*** By the way: Genshin works also on this you know? (If it isn't for the miserable fps... I think it around 20, mayby 30? idk...)
 
 ## Building this Project:
-To Build this project yo need to install Qt6 and Nvidia cuda toolkit (10.1 at best, but others also may work). You may also configure the imports.cmake to your needs. I used MS Visual Studio 2022 and the Cuda toolkit 10.1 on windows.  You must build the patch for the Nvidia CUDA Toolkit 10.1 for MS VS (MS Visual Studio 2022) yourself.
-The rest is pretty much to select the preset and the features you will use. (i recommend to build with all of them for future use. "Build it one time, use it many times.")
+To build this project, you need to install Qt6 and the Nvidia CUDA Toolkit (version 10.1 is recommended, but others may also work). You can also customise the imports.cmake file. I used MS Visual Studio 2022 with the CUDA Toolkit 10.1 on Windows.  Note that you must build the patch for the Nvidia CUDA Toolkit 10.1 for MS VS (MS Visual Studio 2022) yourself.
+The rest is simply a matter of selecting the preset and features you will use. I recommend building with all of them for future use: 'Build it once, use it many times.'
  
