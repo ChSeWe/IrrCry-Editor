@@ -3,7 +3,7 @@
 ![IrrCry Editor Symbol](./doc/IrrCryEditorIcon.png "IrrCry Editor")
 
 ## Why Creating IrrCryEditor?
-The ***IrrCry Editor***  was created to develop games for older hardware, such as the Nvidia Kepler architecture. It was created using three AI models: ChatGPT (free tier), Gemini 4 Hydrogen (Google AI Studio, free tier) and GLM 5.3 (free tier), it is used on Windows 11.
+The ***IrrCry Editor***  was created to develop games for older hardware, such as the Nvidia Kepler architecture. I use it on on Windows 11.
 
 ## What it can do:
 
@@ -23,6 +23,15 @@ The ***IrrCry Editor***  was created to develop games for older hardware, such a
 So lets say:
 You can customize it and build it to ***your*** needs.
 I build it for my own needs, the 2,5 ghz intel core i5 and nivida geforce gt 650m. Year, my laptop ***is OLD! So what!*** By the way: Genshin works also on this you know? (If it isn't for the miserable fps... I think it around 20, mayby 30? idk...)
+
+
+### AI-Assisted Development
+
+This project is developed with assistance from generative AI tools.
+AI is used as a development aid for selected tasks, including code generation, debugging, refactoring, documentation and implementation support.
+Project architecture, technical direction, feature requirements and final integration decisions are maintained by the project maintainer.
+AI-assisted contributions are reviewed and tested before being accepted into the project.
+The project is maintained as an independent software development effort. AI assistance does not replace project ownership, technical responsibility or maintenance.
 
 ## Building this Project:
 To build this project, you need to install Qt6 and the Nvidia CUDA Toolkit (version 10.1 is recommended, but others may also work). You can also customise the imports.cmake file. I used MS Visual Studio 2022 with the CUDA Toolkit 10.1 on Windows.  Note that you must build the patch for the Nvidia CUDA Toolkit 10.1 for MS VS (MS Visual Studio 2022) yourself.
