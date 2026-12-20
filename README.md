@@ -34,6 +34,6 @@ AI-assisted contributions are reviewed and tested before being accepted into the
 The project is maintained as an independent software development effort. AI assistance does not replace project ownership, technical responsibility or maintenance.
 
 ## Building this Project:
-To build this project, you need to install Qt6 and the Nvidia CUDA Toolkit (version 10.1 is recommended, but others may also work). You can also customise the imports.cmake file. I used MS Visual Studio 2022 with the CUDA Toolkit 10.1 on Windows.  Note that you must build the patch for the Nvidia CUDA Toolkit 10.1 for MS VS (MS Visual Studio 2022) yourself.
+To build this project, you need to install Qt6 and the Nvidia CUDA Toolkit (version 10.1 is recommended, but others may also work). You can also customize the imports.cmake file. I used MS Visual Studio 2022 with the CUDA Toolkit 10.1 on Windows.  Note that you must build the patch for the Nvidia CUDA Toolkit 10.1 for MS VS (MS Visual Studio 2022) yourself.
 The rest is simply a matter of selecting the preset and features you will use. I recommend building with all of them for future use: 'Build it once, use it many times.'
  
