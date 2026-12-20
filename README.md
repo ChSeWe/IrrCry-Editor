@@ -23,3 +23,8 @@
 So lets say:
 You can customize it and build it to ***your*** needs.
 I build it for my own needs, the 2,5 ghz intel core i5 and nivida geforce gt 650m. Year, my laptop ***is OLD! So what!*** By the way: Genshin works also on this you know? (If it isn't for the miserable fps... I think it around 20, mayby 30? idk...)
+
+## Building this Project:
+To Build this project yo need to install Qt6 and Nvidia cuda toolkit (10.1 at best, but others also may work). You may also configure the imports.cmake to your needs. I used MS Visual Studio 2022 and the Cuda toolkit 10.1 on windows.  You must build the patch for the Nvidia CUDA Toolkit 10.1 for MS VS (MS Visual Studio 2022) yourself.
+The rest is pretty much to select the preset and the features you will use. (i recommend to build with all of them for future use. "Build it one time, use it many times.")
+ 
