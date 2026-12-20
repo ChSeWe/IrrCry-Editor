@@ -1,0 +1,9 @@
+#version 430 core
+layout(local_size_x=64) in;
+struct Cluster { vec4 sphere; vec4 cone; uvec4 ranges; };
+layout(std430,binding=0) readonly buffer Clusters { Cluster clusters[]; };
+layout(std430,binding=1) writeonly buffer Visible { uint visible[]; };
+uniform vec4 frustumPlanes[6]; uniform uint clusterCount; uniform float minProjectedRadius;
+void main(){uint i=gl_GlobalInvocationID.x;if(i>=clusterCount)return;Cluster c=clusters[i];bool keep=true;
+ for(int p=0;p<6;++p)if(dot(frustumPlanes[p].xyz,c.sphere.xyz)+frustumPlanes[p].w < -c.sphere.w)keep=false;
+ if(c.sphere.w<minProjectedRadius)keep=false;visible[i]=keep?1u:0u;}

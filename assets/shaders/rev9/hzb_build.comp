@@ -1,0 +1,9 @@
+#version 430 core
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D sourceDepth;
+layout(r32f,binding=1) writeonly uniform image2D destinationDepth;
+uniform bool reversedZ;
+void main(){ ivec2 p=ivec2(gl_GlobalInvocationID.xy); ivec2 sz=imageSize(destinationDepth); if(any(greaterThanEqual(p,sz)))return;
+ ivec2 src=p*2; float z=reversedZ?1.0:0.0;
+ for(int y=0;y<2;++y)for(int x=0;x<2;++x){float d=texelFetch(sourceDepth,src+ivec2(x,y),0).r;z=reversedZ?min(z,d):max(z,d);}
+ imageStore(destinationDepth,p,vec4(z)); }

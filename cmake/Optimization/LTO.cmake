@@ -1,0 +1,15 @@
+include(CheckIPOSupported)
+
+set(IRRCRY_IPO_SUPPORTED FALSE)
+if(IRRCRY_ENABLE_LTO)
+    check_ipo_supported(RESULT IRRCRY_IPO_SUPPORTED OUTPUT IRRCRY_IPO_ERROR LANGUAGES CXX)
+    if(NOT IRRCRY_IPO_SUPPORTED)
+        message(WARNING "LTO requested but unsupported: ${IRRCRY_IPO_ERROR}. LTO will be disabled.")
+    endif()
+endif()
+
+function(irrcry_apply_lto target_name)
+    if(IRRCRY_ENABLE_LTO AND IRRCRY_IPO_SUPPORTED)
+        set_property(TARGET ${target_name} PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+    endif()
+endfunction()

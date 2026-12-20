@@ -1,0 +1,161 @@
+#version 430 core
+// One 64-lane workgroup per candidate cluster-instance pair. The compute pass
+// performs bounds/frustum, normal-cone, projected-size and optional HZB tests,
+// expands only visible meshlet vertices to a transient GPU vertex stream, and
+// writes a fixed-slot indirect draw command (zero count means culled).
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct ClusterRecord { vec4 sphere; vec4 cone; uvec4 geometry; uvec4 metadata; };
+struct CandidateRecord { uvec4 data; };
+struct InstanceRecord { mat4 world; mat4 normalMatrix; };
+struct SourceVertex { vec4 position; vec4 normal; vec4 uv; };
+struct OutputVertex { vec4 position; vec4 normal; vec4 uv; uvec4 ids; };
+struct DrawElementsIndirectCommand { uint count; uint instanceCount; uint firstIndex; int baseVertex; uint baseInstance; };
+
+layout(std430, binding = 0) readonly buffer ClusterBuffer { ClusterRecord clusters[]; };
+layout(std430, binding = 1) readonly buffer CandidateBuffer { CandidateRecord candidates[]; };
+layout(std430, binding = 2) readonly buffer InstanceBuffer { InstanceRecord instances[]; };
+layout(std430, binding = 3) readonly buffer SourceVertexBuffer { SourceVertex sourceVertices[]; };
+layout(std430, binding = 4) writeonly buffer OutputVertexBuffer { OutputVertex outputVertices[]; };
+layout(std430, binding = 5) writeonly buffer IndirectCommandBuffer { DrawElementsIndirectCommand commands[]; };
+
+uniform vec4 uFrustumPlanes[6];
+uniform vec3 uCameraPosition;
+uniform float uPixelScale;
+uniform float uMinimumFeaturePixels;
+uniform uint uCandidateCount;
+uniform uint uMaxVerticesPerCluster;
+uniform mat4 uViewProjection;
+uniform bool uUseHzb;
+uniform bool uReversedZ;
+uniform sampler2D uHzbPyramid;
+
+bool sphereInFrustum(vec3 center, float radius) {
+    for (int i = 0; i < 6; ++i)
+        if (dot(uFrustumPlanes[i].xyz, center) + uFrustumPlanes[i].w < -radius) return false;
+    return true;
+}
+
+bool uniformOrthonormalTransform(mat4 world) {
+    vec3 c0 = world[0].xyz;
+    vec3 c1 = world[1].xyz;
+    vec3 c2 = world[2].xyz;
+    float l0 = length(c0), l1 = length(c1), l2 = length(c2);
+    float largest = max(l0, max(l1, l2));
+    if (largest < 1e-8) return false;
+    float tolerance = largest * 1e-3;
+    float determinant = dot(cross(c0,c1),c2);
+    return determinant > 0.0 && abs(l0-l1) <= tolerance && abs(l0-l2) <= tolerance &&
+           abs(dot(c0,c1)) <= largest*largest*1e-3 &&
+           abs(dot(c0,c2)) <= largest*largest*1e-3 &&
+           abs(dot(c1,c2)) <= largest*largest*1e-3;
+}
+
+float conservativeLinearScale(mat4 world) {
+    // sqrt(||M||_1 * ||M||_inf) upper-bounds the spectral norm, also under shear.
+    float c0 = abs(world[0][0])+abs(world[0][1])+abs(world[0][2]);
+    float c1 = abs(world[1][0])+abs(world[1][1])+abs(world[1][2]);
+    float c2 = abs(world[2][0])+abs(world[2][1])+abs(world[2][2]);
+    float norm1 = max(c0,max(c1,c2));
+    float r0 = abs(world[0][0])+abs(world[1][0])+abs(world[2][0]);
+    float r1 = abs(world[0][1])+abs(world[1][1])+abs(world[2][1]);
+    float r2 = abs(world[0][2])+abs(world[1][2])+abs(world[2][2]);
+    float normInf = max(r0,max(r1,r2));
+    return sqrt(norm1*normInf);
+}
+
+bool coneVisible(vec3 axis, float cutoff, vec3 center) {
+    // Broad cones and non-uniform/sheared transforms are retained conservatively.
+    if (cutoff <= 0.0) return true;
+    vec3 toCamera = uCameraPosition - center;
+    float d2 = dot(toCamera, toCamera);
+    if (d2 < 1e-10) return true;
+    float limit = -sqrt(max(0.0, 1.0 - cutoff * cutoff));
+    return dot(normalize(axis), inversesqrt(d2) * toCamera) >= limit;
+}
+
+bool hzbOccluded(vec3 center, float radius) {
+    if (!uUseHzb || textureQueryLevels(uHzbPyramid) <= 0) return false;
+    vec4 clip = uViewProjection * vec4(center, 1.0);
+    if (clip.w <= 1e-5) return false;
+    vec3 ndc = clip.xyz / clip.w;
+    vec3 row0 = vec3(uViewProjection[0][0], uViewProjection[1][0], uViewProjection[2][0]);
+    vec3 row1 = vec3(uViewProjection[0][1], uViewProjection[1][1], uViewProjection[2][1]);
+    vec3 row2 = vec3(uViewProjection[0][2], uViewProjection[1][2], uViewProjection[2][2]);
+    vec3 row3 = vec3(uViewProjection[0][3], uViewProjection[1][3], uViewProjection[2][3]);
+    float denominator = abs(clip.w) - radius * length(row3);
+    if (denominator <= 1e-4) return false;
+    // Derivative bounds for x/w, y/w and z/w over the sphere; conservative
+    // enough to avoid treating near-plane-crossing bounds as hidden.
+    vec2 projectedRadius = radius * vec2(length(row0 - ndc.x * row3),
+                                         length(row1 - ndc.y * row3)) / denominator;
+    vec2 centerUv = ndc.xy * 0.5 + 0.5;
+    vec2 radiusUv = projectedRadius * 0.5;
+    vec2 loUv = centerUv - radiusUv;
+    vec2 hiUv = centerUv + radiusUv;
+    // Objects touching the screen edge or behind the near plane are kept.
+    if (any(lessThan(loUv, vec2(0.0))) || any(greaterThan(hiUv, vec2(1.0))) || abs(ndc.z) > 1.0) return false;
+
+    ivec2 baseSize = textureSize(uHzbPyramid, 0);
+    vec2 rectPixels = max((hiUv - loUv) * vec2(baseSize), vec2(1.0));
+    int mip = 0;
+    int levels = textureQueryLevels(uHzbPyramid);
+    while (mip + 1 < levels && max(rectPixels.x, rectPixels.y) > 1.0) {
+        rectPixels *= 0.5;
+        ++mip;
+    }
+    ivec2 mipSize = textureSize(uHzbPyramid, mip);
+    ivec2 p0 = clamp(ivec2(floor(loUv * vec2(mipSize))), ivec2(0), mipSize - 1);
+    ivec2 p1 = clamp(ivec2(floor(hiUv * vec2(mipSize))), ivec2(0), mipSize - 1);
+    float farthest = uReversedZ ? 1.0 : 0.0;
+    for (int y = p0.y; y <= p1.y; ++y) for (int x = p0.x; x <= p1.x; ++x) {
+        float z = texelFetch(uHzbPyramid, ivec2(x, y), mip).r;
+        farthest = uReversedZ ? min(farthest, z) : max(farthest, z);
+    }
+    float depthRadius = radius * length(row2 - ndc.z * row3) / denominator * 0.5;
+    float centerDepth = ndc.z * 0.5 + 0.5;
+    float nearestDepth = clamp(uReversedZ ? centerDepth + depthRadius : centerDepth - depthRadius, 0.0, 1.0);
+    return uReversedZ ? nearestDepth < farthest - 1e-5 : nearestDepth > farthest + 1e-5;
+}
+
+void main() {
+    uint candidateIndex = gl_WorkGroupID.x + gl_WorkGroupID.y * gl_NumWorkGroups.x;
+    if (candidateIndex >= uCandidateCount) return;
+    CandidateRecord candidate = candidates[candidateIndex];
+    ClusterRecord cluster = clusters[candidate.data.x];
+    InstanceRecord instanceData = instances[candidate.data.y];
+    vec3 localCenter = cluster.sphere.xyz;
+    vec3 worldCenter = (instanceData.world * vec4(localCenter, 1.0)).xyz;
+    float worldRadius = cluster.sphere.w * conservativeLinearScale(instanceData.world);
+    bool visible = sphereInFrustum(worldCenter, worldRadius);
+    if (visible) {
+        float distanceToCamera = max(length(uCameraPosition - worldCenter) - worldRadius, 1e-4);
+        visible = worldRadius * max(uPixelScale, 0.0) / distanceToCamera >= max(uMinimumFeaturePixels, 0.0);
+    }
+    bool twoSided = (cluster.metadata.z & 1u) != 0u;
+    if (visible && !twoSided && cluster.cone.w > 0.0 && uniformOrthonormalTransform(instanceData.world)) {
+        vec3 axis = normalize((instanceData.normalMatrix * vec4(cluster.cone.xyz, 0.0)).xyz);
+        visible = coneVisible(axis, cluster.cone.w, worldCenter);
+    }
+    if (visible && hzbOccluded(worldCenter, worldRadius)) visible = false;
+
+    uint lane = gl_LocalInvocationID.x;
+    uint vertexCount = cluster.geometry.y;
+    uint outputBase = candidateIndex * uMaxVerticesPerCluster;
+    if (visible && lane < vertexCount) {
+        SourceVertex src = sourceVertices[cluster.geometry.x + lane];
+        OutputVertex dst;
+        dst.position = instanceData.world * vec4(src.position.xyz, 1.0);
+        dst.normal = vec4(normalize((instanceData.normalMatrix * vec4(src.normal.xyz, 0.0)).xyz), 0.0);
+        dst.uv = src.uv;
+        dst.ids = uvec4(candidate.data.y, cluster.metadata.x, cluster.metadata.y, 0u);
+        outputVertices[outputBase + lane] = dst;
+    }
+    if (lane == 0) {
+        commands[candidateIndex].count = visible ? cluster.geometry.w : 0u;
+        commands[candidateIndex].instanceCount = visible ? 1u : 0u;
+        commands[candidateIndex].firstIndex = cluster.geometry.z;
+        commands[candidateIndex].baseVertex = int(outputBase);
+        commands[candidateIndex].baseInstance = 0u;
+    }
+}

@@ -1,0 +1,3 @@
+#include "events/LevelEventSystem.h"
+#include <cassert>
+int main(){using namespace irrcry::events;LevelEvent e;e.id=7;e.name="Door";e.trigger=EventTrigger::Interact;EventPage p;p.conditions.push_back({"has_key",ConditionOp::IsTrue});EventCommandData c;c.type=EventCommand::SetVisibility;c.target="door";c.value=0;p.commands.push_back(c);e.pages.push_back(p);EventContext ctx;ctx.boolean=[](std::string_view k){return k=="has_key";};auto a=LevelEventSystem::evaluate(e,ctx);assert(a.size()==1&&a[0].command.type==EventCommand::SetVisibility);auto json=LevelEventSystem::toJson({e});std::vector<LevelEvent> decoded;assert(LevelEventSystem::fromJson(json,decoded));assert(decoded.size()==1&&decoded[0].pages[0].commands.size()==1);}

@@ -1,0 +1,44 @@
+<?xml version='1.0' encoding='utf-8'?>
+<RCC>
+  <qresource prefix="/irrcry/icons">
+    <file alias="animated_sprite.png">../../assets/icons/gemini_atlas/animated_sprite.png</file>
+    <file alias="box2d_box.png">../../assets/icons/gemini_atlas/box2d_box.png</file>
+    <file alias="cmake_build.png">../../assets/icons/gemini_atlas/cmake_build.png</file>
+    <file alias="cpp20.png">../../assets/icons/gemini_atlas/cpp20.png</file>
+    <file alias="crash_reporter.png">../../assets/icons/gemini_atlas/crash_reporter.png</file>
+    <file alias="cssp_stride_ring.png">../../assets/icons/gemini_atlas/cssp_stride_ring.png</file>
+    <file alias="decal.png">../../assets/icons/gemini_atlas/decal.png</file>
+    <file alias="delta_journal.png">../../assets/icons/gemini_atlas/delta_journal.png</file>
+    <file alias="ecs_entity.png">../../assets/icons/gemini_atlas/ecs_entity.png</file>
+    <file alias="event_bus.png">../../assets/icons/gemini_atlas/event_bus.png</file>
+    <file alias="fps_profiler.png">../../assets/icons/gemini_atlas/fps_profiler.png</file>
+    <file alias="frame_debugger.png">../../assets/icons/gemini_atlas/frame_debugger.png</file>
+    <file alias="graph_class.png">../../assets/icons/gemini_atlas/graph_class.png</file>
+    <file alias="hot_reload.png">../../assets/icons/gemini_atlas/hot_reload.png</file>
+    <file alias="ik_animation.png">../../assets/icons/gemini_atlas/ik_animation.png</file>
+    <file alias="irrlicht_3d_cube.png">../../assets/icons/gemini_atlas/irrlicht_3d_cube.png</file>
+    <file alias="job_threads.png">../../assets/icons/gemini_atlas/job_threads.png</file>
+    <file alias="jolt_rigidbody.png">../../assets/icons/gemini_atlas/jolt_rigidbody.png</file>
+    <file alias="level_binary_elbin.png">../../assets/icons/gemini_atlas/level_binary_elbin.png</file>
+    <file alias="level_elevel.png">../../assets/icons/gemini_atlas/level_elevel.png</file>
+    <file alias="lua.png">../../assets/icons/gemini_atlas/lua.png</file>
+    <file alias="memory_tracker.png">../../assets/icons/gemini_atlas/memory_tracker.png</file>
+    <file alias="meshlet.png">../../assets/icons/gemini_atlas/meshlet.png</file>
+    <file alias="navmesh.png">../../assets/icons/gemini_atlas/navmesh.png</file>
+    <file alias="pak_epak.png">../../assets/icons/gemini_atlas/pak_epak.png</file>
+    <file alias="prefab_override.png">../../assets/icons/gemini_atlas/prefab_override.png</file>
+    <file alias="project_eproj.png">../../assets/icons/gemini_atlas/project_eproj.png</file>
+    <file alias="quality_tiers.png">../../assets/icons/gemini_atlas/quality_tiers.png</file>
+    <file alias="shader_eshader.png">../../assets/icons/gemini_atlas/shader_eshader.png</file>
+    <file alias="shader_node.png">../../assets/icons/gemini_atlas/shader_node.png</file>
+    <file alias="snap_grid.png">../../assets/icons/gemini_atlas/snap_grid.png</file>
+    <file alias="spline.png">../../assets/icons/gemini_atlas/spline.png</file>
+    <file alias="sprite_2d.png">../../assets/icons/gemini_atlas/sprite_2d.png</file>
+    <file alias="sprite_atlas.png">../../assets/icons/gemini_atlas/sprite_atlas.png</file>
+    <file alias="terrain_sculpt.png">../../assets/icons/gemini_atlas/terrain_sculpt.png</file>
+    <file alias="tilemap.png">../../assets/icons/gemini_atlas/tilemap.png</file>
+    <file alias="timeline.png">../../assets/icons/gemini_atlas/timeline.png</file>
+    <file alias="upscaling.png">../../assets/icons/gemini_atlas/upscaling.png</file>
+    <file alias="viewport_2d3d.png">../../assets/icons/gemini_atlas/viewport_2d3d.png</file>
+  <file alias="irrcry_editor_logo_16.png">../../assets/icons/irrcry_editor_logo_16.png</file><file alias="irrcry_editor_logo_24.png">../../assets/icons/irrcry_editor_logo_24.png</file><file alias="irrcry_editor_logo_32.png">../../assets/icons/irrcry_editor_logo_32.png</file><file alias="irrcry_editor_logo_48.png">../../assets/icons/irrcry_editor_logo_48.png</file><file alias="irrcry_editor_logo_64.png">../../assets/icons/irrcry_editor_logo_64.png</file><file alias="irrcry_editor_logo_128.png">../../assets/icons/irrcry_editor_logo_128.png</file><file alias="irrcry_editor_logo_256.png">../../assets/icons/irrcry_editor_logo_256.png</file><file alias="irrcry_editor_logo_512.png">../../assets/icons/irrcry_editor_logo_512.png</file></qresource>
+</RCC>

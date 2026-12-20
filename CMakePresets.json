@@ -1,0 +1,565 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "linux-gcc-core-debug",
+      "displayName": "Linux GCC - Core Debug (offline)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/presets/linux-gcc-core-debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "IRRCRY_BUILD_ENGINE": "OFF",
+        "IRRCRY_BUILD_EDITOR": "OFF",
+        "IRRCRY_BUILD_GRAPH_EDITOR": "OFF",
+        "IRRCRY_BUILD_TESTS": "ON",
+        "IRRCRY_BUILD_BENCHMARKS": "ON",
+        "IRRCRY_BUILD_DEV_TOOLS": "ON",
+        "IRRCRY_USE_JOLT": "OFF",
+        "IRRCRY_USE_BOX2D": "OFF"
+      }
+    },
+    {
+      "name": "linux-clang-core-debug",
+      "displayName": "Linux Clang - Core Debug (offline)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/presets/linux-clang-core-debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "IRRCRY_BUILD_ENGINE": "OFF",
+        "IRRCRY_BUILD_EDITOR": "OFF",
+        "IRRCRY_BUILD_GRAPH_EDITOR": "OFF",
+        "IRRCRY_BUILD_TESTS": "ON",
+        "IRRCRY_BUILD_BENCHMARKS": "ON",
+        "IRRCRY_BUILD_DEV_TOOLS": "ON",
+        "IRRCRY_USE_JOLT": "OFF",
+        "IRRCRY_USE_BOX2D": "OFF",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_C_COMPILER": "clang"
+      }
+    },
+    {
+      "name": "linux-clang-release-legacy",
+      "displayName": "Linux Clang - Release Legacy SSE2 (offline)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/presets/linux-clang-release-legacy",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "IRRCRY_BUILD_ENGINE": "OFF",
+        "IRRCRY_BUILD_EDITOR": "OFF",
+        "IRRCRY_BUILD_GRAPH_EDITOR": "OFF",
+        "IRRCRY_BUILD_TESTS": "ON",
+        "IRRCRY_BUILD_DEV_TOOLS": "ON",
+        "IRRCRY_USE_JOLT": "OFF",
+        "IRRCRY_USE_BOX2D": "OFF",
+        "IRRCRY_ENABLE_PHYSICS_3D": "OFF",
+        "IRRCRY_ENABLE_PHYSICS_2D": "OFF",
+        "IRRCRY_ENABLE_SANITIZERS": "OFF",
+        "IRRCRY_ENABLE_LTO": "OFF"
+      }
+    },
+    {
+      "name": "linux-gcc-release-legacy",
+      "displayName": "Linux GCC - Release Legacy SSE2 (offline)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/presets/linux-gcc-release-legacy",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "IRRCRY_BUILD_ENGINE": "OFF",
+        "IRRCRY_BUILD_EDITOR": "OFF",
+        "IRRCRY_BUILD_GRAPH_EDITOR": "OFF",
+        "IRRCRY_BUILD_TESTS": "ON",
+        "IRRCRY_BUILD_BENCHMARKS": "ON",
+        "IRRCRY_BUILD_DEV_TOOLS": "ON",
+        "IRRCRY_USE_JOLT": "OFF",
+        "IRRCRY_USE_BOX2D": "OFF",
+        "IRRCRY_ENABLE_LTO": "ON",
+        "IRRCRY_ENABLE_SANITIZERS": "OFF"
+      }
+    },
+    {
+      "name": "linux-gcc-open-world-avx",
+      "displayName": "Linux GCC - Open World AVX kernel (runtime dispatched; no AVX2)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/presets/linux-gcc-open-world-avx",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "IRRCRY_BUILD_ENGINE": "OFF",
+        "IRRCRY_BUILD_EDITOR": "OFF",
+        "IRRCRY_BUILD_GRAPH_EDITOR": "OFF",
+        "IRRCRY_BUILD_TESTS": "ON",
+        "IRRCRY_BUILD_BENCHMARKS": "ON",
+        "IRRCRY_BUILD_DEV_TOOLS": "ON",
+        "IRRCRY_USE_JOLT": "OFF",
+        "IRRCRY_USE_BOX2D": "OFF",
+        "IRRCRY_ENABLE_PHYSICS_3D": "OFF",
+        "IRRCRY_ENABLE_PHYSICS_2D": "OFF",
+        "IRRCRY_ENABLE_AVX_KERNELS": "ON",
+        "IRRCRY_ENABLE_LTO": "OFF",
+        "IRRCRY_ENABLE_SANITIZERS": "OFF"
+      }
+    },
+    {
+      "name": "linux-engine-legacy",
+      "displayName": "Linux GCC - Engine Legacy SSE2 (Irrlicht SDK required)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/presets/linux-engine-legacy",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "IRRCRY_BUILD_ENGINE": "ON",
+        "IRRCRY_BUILD_EDITOR": "OFF",
+        "IRRCRY_BUILD_GRAPH_EDITOR": "OFF",
+        "IRRCRY_BUILD_TESTS": "ON",
+        "IRRCRY_USE_JOLT": "ON",
+        "IRRCRY_USE_BOX2D": "ON",
+        "IRRCRY_FETCH_PHYSICS": "OFF",
+        "IRRCRY_ENABLE_LTO": "ON",
+        "IRRLICHT_ROOT": "$penv{IRRLICHT_ROOT}"
+      }
+    },
+    {
+      "name": "windows-msvc-core-debug",
+      "displayName": "Windows MSVC - Core Debug (offline)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/presets/windows-msvc-core-debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_COMPILER": "cl",
+        "IRRCRY_BUILD_ENGINE": "OFF",
+        "IRRCRY_BUILD_EDITOR": "OFF",
+        "IRRCRY_BUILD_GRAPH_EDITOR": "OFF",
+        "IRRCRY_BUILD_TESTS": "ON",
+        "IRRCRY_BUILD_BENCHMARKS": "ON",
+        "IRRCRY_BUILD_DEV_TOOLS": "ON",
+        "IRRCRY_USE_JOLT": "OFF",
+        "IRRCRY_USE_BOX2D": "OFF",
+        "CMAKE_C_COMPILER": "cl"
+      }
+    },
+    {
+      "name": "windows-msvc-editor-release-legacy",
+      "displayName": "Windows MSVC - Developer Editor Release (SSE2)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/presets/windows-msvc-editor-release-legacy",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "cl",
+        "IRRCRY_BUILD_ENGINE": "ON",
+        "IRRCRY_BUILD_EDITOR": "ON",
+        "IRRCRY_BUILD_GRAPH_EDITOR": "ON",
+        "IRRCRY_BUILD_DEV_TOOLS": "ON",
+        "IRRCRY_BUILD_TESTS": "ON",
+        "IRRCRY_USE_JOLT": "ON",
+        "IRRCRY_USE_BOX2D": "ON",
+        "IRRCRY_FETCH_PHYSICS": "OFF",
+        "IRRCRY_ENABLE_LTO": "ON",
+        "IRRLICHT_ROOT": "$penv{IRRLICHT_ROOT}",
+        "CMAKE_C_COMPILER": "cl",
+        "IRRCRY_ENABLE_SANITIZERS": "OFF"
+      }
+    },
+    {
+      "name": "windows-msvc-jolt-avx",
+      "displayName": "Windows MSVC - Jolt AVX variant (AVX CPU only)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/presets/windows-msvc-jolt-avx",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "cl",
+        "IRRCRY_BUILD_ENGINE": "ON",
+        "IRRCRY_BUILD_EDITOR": "OFF",
+        "IRRCRY_BUILD_GRAPH_EDITOR": "OFF",
+        "IRRCRY_USE_JOLT": "ON",
+        "IRRCRY_JOLT_SIMD": "AVX",
+        "IRRCRY_USE_BOX2D": "ON",
+        "IRRCRY_FETCH_PHYSICS": "OFF",
+        "IRRCRY_ENABLE_LTO": "ON",
+        "IRRLICHT_ROOT": "$penv{IRRLICHT_ROOT}",
+        "CMAKE_C_COMPILER": "cl",
+        "IRRCRY_ENABLE_SANITIZERS": "OFF",
+        "IRRCRY_ENABLE_AVX_KERNELS": "ON"
+      }
+    },
+    {
+      "name": "windows-msvc-core-debug-asan",
+      "displayName": "Windows MSVC - Core Debug with AddressSanitizer",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/presets/windows-msvc-core-debug-asan",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "cl",
+        "CMAKE_CXX_COMPILER": "cl",
+        "IRRCRY_BUILD_ENGINE": "OFF",
+        "IRRCRY_BUILD_EDITOR": "OFF",
+        "IRRCRY_BUILD_GRAPH_EDITOR": "OFF",
+        "IRRCRY_BUILD_TESTS": "ON",
+        "IRRCRY_BUILD_DEV_TOOLS": "ON",
+        "IRRCRY_USE_JOLT": "OFF",
+        "IRRCRY_USE_BOX2D": "OFF",
+        "IRRCRY_ENABLE_PHYSICS_3D": "OFF",
+        "IRRCRY_ENABLE_PHYSICS_2D": "OFF",
+        "IRRCRY_ENABLE_SANITIZERS": "ON",
+        "IRRCRY_ENABLE_LTO": "OFF"
+      }
+    },
+    {
+      "name": "linux-gcc-core-debug-asan",
+      "displayName": "Linux GCC - Core Debug with ASan/UBSan",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/presets/linux-gcc-core-debug-asan",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "IRRCRY_BUILD_ENGINE": "OFF",
+        "IRRCRY_BUILD_EDITOR": "OFF",
+        "IRRCRY_BUILD_GRAPH_EDITOR": "OFF",
+        "IRRCRY_BUILD_TESTS": "ON",
+        "IRRCRY_BUILD_DEV_TOOLS": "ON",
+        "IRRCRY_USE_JOLT": "OFF",
+        "IRRCRY_USE_BOX2D": "OFF",
+        "IRRCRY_ENABLE_PHYSICS_3D": "OFF",
+        "IRRCRY_ENABLE_PHYSICS_2D": "OFF",
+        "IRRCRY_ENABLE_SANITIZERS": "ON",
+        "IRRCRY_ENABLE_LTO": "OFF"
+      }
+    },
+    {
+      "name": "windows-vs2022-editor-release-legacy",
+      "displayName": "Windows Visual Studio 2022 - IrrCry Editor Release Legacy SSE2",
+      "generator": "Visual Studio 17 2022",
+	  "toolset": "v143,cuda=10.1",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build/presets/windows-vs2022-editor-release-legacy",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "IRRCRY_BUILD_ENGINE": "ON",
+        "IRRCRY_BUILD_EDITOR": "ON",
+        "IRRCRY_BUILD_GRAPH_EDITOR": "ON",
+        "IRRCRY_BUILD_TESTS": "ON",
+        "IRRCRY_BUILD_DEV_TOOLS": "ON",
+        "IRRCRY_BUILD_BENCHMARKS": "OFF",
+        "IRRCRY_USE_JOLT": "ON",
+        "IRRCRY_USE_BOX2D": "ON",
+        "IRRCRY_FETCH_PHYSICS": "OFF",
+        "IRRCRY_ENABLE_SANITIZERS": "OFF",
+        "IRRCRY_ENABLE_AVX_KERNELS": "OFF",
+        "IRRCRY_ENABLE_LTO": "ON",
+        "IRRCRY_JOLT_SIMD": "SSE2",
+        "IRRCRY_ENABLE_PREFABS": "ON",
+        "IRRCRY_ENABLE_WORLD_TOOLS": "ON",
+        "IRRCRY_ENABLE_DIAGNOSTICS": "ON",
+        "IRRCRY_ENABLE_ADVANCED_ANIMATION": "ON",
+        "IRRLICHT_ROOT": "$penv{IRRLICHT_ROOT}"
+      }
+    },
+    {
+      "name": "windows-vs2026-editor-release-legacy",
+      "displayName": "Windows Visual Studio 2026 - IrrCry Editor Release Legacy SSE2",
+      "generator": "Visual Studio 18 2026",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build/presets/windows-vs2026-editor-release-legacy",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "IRRCRY_BUILD_ENGINE": "ON",
+        "IRRCRY_BUILD_EDITOR": "ON",
+        "IRRCRY_BUILD_GRAPH_EDITOR": "ON",
+        "IRRCRY_BUILD_TESTS": "ON",
+        "IRRCRY_BUILD_DEV_TOOLS": "ON",
+        "IRRCRY_BUILD_BENCHMARKS": "OFF",
+        "IRRCRY_USE_JOLT": "ON",
+        "IRRCRY_USE_BOX2D": "ON",
+        "IRRCRY_FETCH_PHYSICS": "OFF",
+        "IRRCRY_ENABLE_SANITIZERS": "OFF",
+        "IRRCRY_ENABLE_AVX_KERNELS": "OFF",
+        "IRRCRY_ENABLE_LTO": "ON",
+        "IRRCRY_JOLT_SIMD": "SSE2",
+        "IRRCRY_ENABLE_PREFABS": "ON",
+        "IRRCRY_ENABLE_WORLD_TOOLS": "ON",
+        "IRRCRY_ENABLE_DIAGNOSTICS": "ON",
+        "IRRCRY_ENABLE_ADVANCED_ANIMATION": "ON",
+        "IRRLICHT_ROOT": "$penv{IRRLICHT_ROOT}"
+      }
+    },
+    {
+      "name": "linux-x64-cross",
+      "displayName": "Linux x64 Cross / Remote Build (CMake Toolchain)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/presets/linux-x64-cross",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/Toolchains/LinuxCross.cmake",
+        "IRRCRY_LINUX_C_COMPILER": "$env{IRRCRY_LINUX_C_COMPILER}",
+        "IRRCRY_LINUX_CXX_COMPILER": "$env{IRRCRY_LINUX_CXX_COMPILER}",
+        "IRRCRY_LINUX_SYSROOT": "$env{IRRCRY_LINUX_SYSROOT}",
+        "IRRCRY_BUILD_ENGINE": "ON",
+        "IRRCRY_BUILD_EDITOR": "OFF",
+        "IRRCRY_BUILD_TESTS": "ON",
+        "IRRCRY_BUILD_DEV_TOOLS": "ON",
+        "IRRCRY_USE_JOLT": "OFF",
+        "IRRCRY_USE_BOX2D": "OFF",
+        "IRRCRY_ENABLE_PHYSICS_2D": "OFF",
+        "IRRCRY_ENABLE_PHYSICS_3D": "OFF",
+        "IRRCRY_ENABLE_SANITIZERS": "OFF",
+        "IRRCRY_ENABLE_AVX_KERNELS": "OFF",
+        "IRRCRY_ENABLE_LTO": "ON"
+      }
+    },
+    {
+      "name": "macos-remote-clang-release",
+      "displayName": "macOS Remote Host - Apple Clang Release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/presets/macos-remote-clang-release",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/Toolchains/MacOSCross.cmake",
+        "IRRCRY_MACOS_ARCH": "$env{IRRCRY_MACOS_ARCH}",
+        "IRRCRY_MACOS_SYSROOT": "$env{IRRCRY_MACOS_SYSROOT}",
+        "IRRCRY_BUILD_ENGINE": "ON",
+        "IRRCRY_BUILD_EDITOR": "OFF",
+        "IRRCRY_BUILD_TESTS": "ON",
+        "IRRCRY_BUILD_DEV_TOOLS": "ON",
+        "IRRCRY_USE_JOLT": "OFF",
+        "IRRCRY_USE_BOX2D": "OFF",
+        "IRRCRY_ENABLE_PHYSICS_2D": "OFF",
+        "IRRCRY_ENABLE_PHYSICS_3D": "OFF",
+        "IRRCRY_ENABLE_SANITIZERS": "OFF",
+        "IRRCRY_ENABLE_AVX_KERNELS": "OFF",
+        "IRRCRY_ENABLE_LTO": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "linux-gcc-core-debug",
+      "configurePreset": "linux-gcc-core-debug"
+    },
+    {
+      "name": "linux-clang-core-debug",
+      "configurePreset": "linux-clang-core-debug"
+    },
+    {
+      "name": "linux-gcc-release-legacy",
+      "configurePreset": "linux-gcc-release-legacy"
+    },
+    {
+      "name": "linux-gcc-open-world-avx",
+      "configurePreset": "linux-gcc-open-world-avx"
+    },
+    {
+      "name": "linux-engine-legacy",
+      "configurePreset": "linux-engine-legacy"
+    },
+    {
+      "name": "windows-msvc-core-debug",
+      "configurePreset": "windows-msvc-core-debug"
+    },
+    {
+      "name": "windows-msvc-editor-release-legacy",
+      "configurePreset": "windows-msvc-editor-release-legacy"
+    },
+    {
+      "name": "windows-msvc-jolt-avx",
+      "configurePreset": "windows-msvc-jolt-avx"
+    },
+    {
+      "name": "linux-clang-release-legacy",
+      "configurePreset": "linux-clang-release-legacy"
+    },
+    {
+      "name": "windows-msvc-core-debug-asan",
+      "configurePreset": "windows-msvc-core-debug-asan"
+    },
+    {
+      "name": "linux-gcc-core-debug-asan",
+      "configurePreset": "linux-gcc-core-debug-asan"
+    },
+    {
+      "name": "windows-vs2022-editor-release-legacy",
+      "configurePreset": "windows-vs2022-editor-release-legacy",
+      "configuration": "Release"
+    },
+    {
+      "name": "windows-vs2026-editor-release-legacy",
+      "configurePreset": "windows-vs2026-editor-release-legacy",
+      "configuration": "Release"
+    },
+    {
+      "name": "linux-x64-cross",
+      "configurePreset": "linux-x64-cross",
+      "configuration": "Release"
+    },
+    {
+      "name": "macos-remote-clang-release",
+      "configurePreset": "macos-remote-clang-release",
+      "configuration": "Release"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "linux-gcc-core-debug",
+      "configurePreset": "linux-gcc-core-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-clang-core-debug",
+      "configurePreset": "linux-clang-core-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-gcc-release-legacy",
+      "configurePreset": "linux-gcc-release-legacy",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-gcc-open-world-avx",
+      "configurePreset": "linux-gcc-open-world-avx",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-msvc-core-debug",
+      "configurePreset": "windows-msvc-core-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-clang-release-legacy",
+      "configurePreset": "linux-clang-release-legacy",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-msvc-core-debug-asan",
+      "configurePreset": "windows-msvc-core-debug-asan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-gcc-core-debug-asan",
+      "configurePreset": "linux-gcc-core-debug-asan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-vs2022-editor-release-legacy",
+      "configurePreset": "windows-vs2022-editor-release-legacy",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-vs2026-editor-release-legacy",
+      "configurePreset": "windows-vs2026-editor-release-legacy",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-x64-cross",
+      "configurePreset": "linux-x64-cross",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "macos-remote-clang-release",
+      "configurePreset": "macos-remote-clang-release",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}
