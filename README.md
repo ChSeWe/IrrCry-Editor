@@ -19,7 +19,7 @@ The ***IrrCry Editor***  was created to develop games for older hardware, such a
 * Asset Export
 
 ## A sentence to Updates...
-***I*** Plan to Update the game editor (***IrrCry Editor***), when ever I need it, so build fix yourself and use the MIT license to build this engine to your own needs. I think for a game engine / editor its the safest to complete it when you make a game for experience and real - needed updates or additional functions. To make it simpler I also added the plugin system.
+***I*** Plan to Update the game editor (***IrrCry Editor***), when ever I need it, so build fix yourself and use the ZLIB license to build this engine to your own needs. I think for a game engine / editor its the safest to complete it when you make a game for experience and real - needed updates or additional functions. To make it simpler I also added the plugin system.
 So lets say:
 You can customize it and build it to ***your*** needs.
 I build it for my own needs, the 2,5 ghz intel core i5 and nivida geforce gt 650m. Year, my laptop ***is OLD! So what!*** By the way: Genshin works also on this you know? (If it isn't for the miserable fps... I think it around 20, mayby 30? idk...)
