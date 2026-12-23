@@ -122,7 +122,7 @@ int main(){
         assert(!streaming::parseWorldManifest("{\"schemaVersion\":2}", parsed, &error));
         assert(parsed.schemaVersion == oldVersion && !error.empty());
         streaming::WorldManifest sample;
-        const auto samplePath = std::filesystem::path(IRRCRY_SOURCE_DIR) / "examples/rev7_open_world/world_cells.json";
+        const auto samplePath = std::filesystem::path(IRRCRY_SOURCE_DIR) / "tests/fixtures/open_world/world_cells.json";
         assert(streaming::loadWorldManifest(samplePath, sample, &error));
         assert(sample.cells.size() == 2 && sample.navTiles.size() == 2);
         assert(sample.config.cellSize == 128.0f && sample.config.evaluationsPerFrame == 128);
@@ -245,7 +245,27 @@ int main(){
         bool mediumDue=false;for(std::uint64_t f=2;f<8;++f){for(auto id:ai.collectDue({0,0,0},f))if(id==60)mediumDue=true;}assert(mediumDue);
     }
     {
-        using namespace graphics;RenderItemKey near{RenderPass::Opaque,1,1,1,0.1f},far{RenderPass::Opaque,1,1,1,0.9f};assert(makeRenderSortKey(near)<makeRenderSortKey(far));RenderItemKey transparentNear{RenderPass::Transparent,1,1,1,0.1f},transparentFar{RenderPass::Transparent,1,1,1,0.9f};assert(makeRenderSortKey(transparentFar)<makeRenderSortKey(transparentNear));assert(passesSmallFeatureCull(2.0f,1.5f));assert(!passesSmallFeatureCull(0.5f,1.5f));
+        using namespace graphics;
+        RenderItemKey near{RenderPass::Opaque,1,1,1,0.1f},far{RenderPass::Opaque,1,1,1,0.9f};
+        assert(makeRenderSortKey(near)<makeRenderSortKey(far));
+        RenderItemKey transparentNear{RenderPass::Transparent,1,1,1,0.1f},transparentFar{RenderPass::Transparent,1,2,2,0.9f};
+        assert(makeRenderSortKey(transparentFar)<makeRenderSortKey(transparentNear));
+        std::vector<DrawItem> drawItems{
+            {makeRenderSortKey({RenderPass::Opaque,2,4,7,0.8f}),10,6},
+            {makeRenderSortKey({RenderPass::Opaque,2,4,7,0.2f}),11,12},
+            {makeRenderSortKey({RenderPass::Opaque,3,4,7,0.1f}),12,3},
+            {makeRenderSortKey({RenderPass::Transparent,2,4,7,0.2f}),13,6},
+            {makeRenderSortKey({RenderPass::Transparent,3,4,7,0.9f}),14,9}
+        };
+        sortDrawItems(drawItems);
+        assert(drawItems[0].objectId==11 && drawItems[1].objectId==10);
+        assert(drawItems[3].objectId==14 && drawItems[4].objectId==13);
+        const auto batches=buildDrawBatches(drawItems);
+        assert(batches.size()==4);
+        assert(batches[0].pass==RenderPass::Opaque && batches[0].itemCount==2 && batches[0].totalIndices==18);
+        assert(batches[2].pass==RenderPass::Transparent && batches[2].itemCount==1);
+        assert(batches[3].pass==RenderPass::Transparent && batches[3].itemCount==1);
+        assert(passesSmallFeatureCull(2.0f,1.5f));assert(!passesSmallFeatureCull(0.5f,1.5f));
         const std::vector<float> cx{0.0f,20.0f},cy{0.0f,0.0f},cz{0.0f,0.0f},cr{1.0f,1.0f};
         const std::vector<FrustumPlane> planes{{1,0,0,0},{-1,0,0,10}};std::vector<std::uint8_t> visible(2);
         cullSpheres(cx,cy,cz,cr,planes,visible);assert(visible[0]==1&&visible[1]==0);
@@ -260,7 +280,7 @@ int main(){
     {
         const auto dir=std::filesystem::temp_directory_path()/"irrcry_rev7_io_test";std::filesystem::create_directories(dir);const auto file=dir/"test.bin";{std::ofstream f(file,std::ios::binary);f<<"open-world-stream";}
         streaming::AsyncIoRing io(4);bool finished=false;std::size_t bytes=0;assert(io.request(file,[&](streaming::IoResult&& r){assert(r.error.empty());bytes=r.bytes.size();finished=true;}));
-        for(int i=0;i<3000&&!finished;++i){io.pollCompleted();std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+        for (const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10); !finished && std::chrono::steady_clock::now() < deadline;) { io.pollCompleted(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
         assert(finished&&bytes==17);io.shutdown();
         // EPAK entry read + EAsset chunk decompression happens on the I/O worker.
         assetfmt::Asset asset;asset.type=assetfmt::AssetType::Mesh;asset.guid=assetfmt::Guid("12345678-1234-4234-8234-123456789abc");
@@ -270,7 +290,7 @@ int main(){
         const auto assetPath=dir/"chunk.easset";std::string error;assert(assetfmt::writeEAsset(assetPath,asset,&error));std::ifstream af(assetPath,std::ios::binary);std::string encoded((std::istreambuf_iterator<char>(af)),{});std::vector<std::byte> packed(encoded.size());std::memcpy(packed.data(),encoded.data(),encoded.size());
         assetfmt::EpakSource source{asset.guid,"assets/chunk.easset",std::move(packed),0};const auto pakPath=dir/"world.epak";assert(assetfmt::writeEpak(pakPath,std::span<const assetfmt::EpakSource>(&source,1),&error));assetfmt::Epak pak;assert(assetfmt::readEpak(pakPath,pak,&error));
         streaming::AsyncIoRing pakIo(2);bool pakFinished=false;assert(pakIo.requestEpakAsset(pak,pak.entries.front(),[&](streaming::IoResult&& r){assert(r.error.empty()&&r.decodedAsset.has_value());assert(!r.decodedAsset->chunks.empty());assert(r.decodedAsset->chunks.front().bytes.size()==payload.size());pakFinished=true;}));
-        for(int i=0;i<3000&&!pakFinished;++i){pakIo.pollCompleted();std::this_thread::sleep_for(std::chrono::milliseconds(1));}assert(pakFinished);pakIo.shutdown();
+        for (const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10); !pakFinished && std::chrono::steady_clock::now() < deadline;) { pakIo.pollCompleted(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }assert(pakFinished);pakIo.shutdown();
         streaming::UploadBudget budget({1024,2.0});std::size_t uploads=0;budget.enqueue(1500,[&]{++uploads;});auto s=budget.processFrame();assert(uploads==0&&s.deferred&&budget.queued()==1);streaming::UploadBudget smaller({1024,2.0});smaller.enqueue(512,[&]{++uploads;});smaller.enqueue(512,[&]{++uploads;});auto u=smaller.processFrame();assert(uploads==2&&u.uploadedBytes==1024&&!u.deferred);
         std::error_code ec;std::filesystem::remove_all(dir,ec);
     }

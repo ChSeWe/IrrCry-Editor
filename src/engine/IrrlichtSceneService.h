@@ -5,12 +5,14 @@
 #include "core/Types.h"
 #include "core/EntityManager.h"
 #include "engine/AIService.h"
+#include "engine/EnvironmentSettings.h"
 #include "engine/AudioService.h"
 #include "engine/IrrlichtPhysicsBridge.h"
 #include "engine/PhysicsService.h"
 #include "engine/Scene2DService.h"
 #include "engine/TerrainService.h"
 #include "engine/TrackViewService.h"
+#include "runtime/ParticleSystem.h"
 #include "events/LevelEventSystem.h"
 #if IRRCRY_ENABLE_CSSP_SCHEDULER
 #include "streaming/cssp/CsspEntitySync.h"
@@ -94,15 +96,6 @@ struct MaterialParams {
         if (layer <= 0) texturePath = path;
         else texturePaths[layer] = path;
     }
-};
-
-struct EnvironmentSettings {
-    float timeOfDay{13.5f}; // 0..24h
-    float fogStart{35.0f};
-    float fogEnd{140.0f};
-    bool fogEnabled{true};
-    int fogR{30}, fogG{36}, fogB{46};
-    core::Vec3 wind{1.5f, 0.0f, 0.5f};
 };
 
 struct SceneStats {
@@ -219,6 +212,8 @@ public:
     bool setEntityLayer(core::EntityId entityId, core::LayerId layerId);
     bool setEntityGroup(core::EntityId entityId, const std::string& groupName);
     bool setEntityMaterial(core::EntityId entityId, const MaterialParams& mat);
+    /** Applies the authored emitter rate/lifetime/speed/bounds to a native Irrlicht particle node. */
+    bool setParticleEmitterProfile(core::EntityId entityId, const runtime::ParticleEmitterConfig& config, core::Vec3 extents);
 
     // Native 3D animated-mesh playback bridge. Works with Irrlicht animated
     // mesh formats (including skeletal formats supported by the active loader).
@@ -255,6 +250,7 @@ public:
     void setEnvironmentTimeOfDay(float hours0To24) override;
     void showHudMessage(const std::string& text, float durationSec = 3.0f) override;
     bool setAITarget(core::EntityId id, const core::Vec3& target) override;
+    bool setEntityBehaviorTree(core::EntityId id, authoring::behavior::Tree tree, authoring::behavior::Blackboard blackboard = {});
 
     // --- 2D Native Pixel Engine & Unity Workflow (core::ISceneBridge) ---
     [[nodiscard]] std::optional<core::Vec2> getNode2DPosition(core::Node2DId id) const override;
@@ -326,7 +322,8 @@ public:
 
     // --- Grouping & Prefabs & Level XML ---
     void assignGroup(const std::string& groupName, const std::vector<core::EntityId>& memberIds);
-    bool savePrefabToFile(const std::vector<core::EntityId>& memberIds, const std::string& filePath, std::string* outError = nullptr) const;
+    bool savePrefabToFile(const std::vector<core::EntityId>& memberIds, const std::string& filePath,
+                          std::string* outError = nullptr, bool detachExternalParents = false) const;
     std::vector<core::EntityId> instantiatePrefabFromFile(const std::string& filePath, const core::Vec3& offset, std::string* outError = nullptr);
 
     bool saveLevelToFile(const std::string& filePath, std::string* outError = nullptr) const;
@@ -415,6 +412,9 @@ private:
     AudioService     m_audio;
     TrackViewService m_trackView;
     std::vector<events::LevelEvent> m_levelEvents;
+#if defined(IRRCRY_HAVE_LEVEL_FORMAT) && IRRCRY_HAVE_LEVEL_FORMAT
+    mutable assetfmt::Guid m_levelGuid;
+#endif
     Scene2DService   m_scene2D;
     EnvironmentSettings m_environment;
 

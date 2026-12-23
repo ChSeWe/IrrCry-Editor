@@ -8,7 +8,7 @@
 
 namespace irrcry::project::journal {
 
-enum class DeltaKind : std::uint16_t { Property=1, Transform=2, GraphNode=3, Layer=4, DeleteEntity=5, Custom=255 };
+enum class DeltaKind : std::uint16_t { Property=1, Transform=2, GraphNode=3, Layer=4, DeleteEntity=5, PrefabBatch=6, Custom=255 };
 struct DeltaRecord {
     std::uint64_t sequence{};
     std::uint64_t entityId{};

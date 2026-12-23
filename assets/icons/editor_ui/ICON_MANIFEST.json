@@ -1,0 +1,808 @@
+{
+  "schemaVersion": 1,
+  "iconCount": 100,
+  "providedCount": 64,
+  "createdCount": 36,
+  "icons": [
+    {
+      "id": "select_cursor",
+      "label": "Select cursor",
+      "category": "Transform",
+      "file": "assets/icons/editor_ui/select_cursor.png",
+      "source": "provided-concept-pack",
+      "index": 1
+    },
+    {
+      "id": "translate_gizmo",
+      "label": "Translate / Move",
+      "category": "Transform",
+      "file": "assets/icons/editor_ui/translate_gizmo.png",
+      "source": "provided-concept-pack",
+      "index": 2
+    },
+    {
+      "id": "rotate_gizmo",
+      "label": "Rotate",
+      "category": "Transform",
+      "file": "assets/icons/editor_ui/rotate_gizmo.png",
+      "source": "provided-concept-pack",
+      "index": 3
+    },
+    {
+      "id": "scale_gizmo",
+      "label": "Scale",
+      "category": "Transform",
+      "file": "assets/icons/editor_ui/scale_gizmo.png",
+      "source": "provided-concept-pack",
+      "index": 4
+    },
+    {
+      "id": "multi_axis_gizmo",
+      "label": "Multi-axis transform",
+      "category": "Transform",
+      "file": "assets/icons/editor_ui/multi_axis_gizmo.png",
+      "source": "provided-concept-pack",
+      "index": 5
+    },
+    {
+      "id": "camera",
+      "label": "Camera",
+      "category": "Viewport",
+      "file": "assets/icons/editor_ui/camera.png",
+      "source": "provided-concept-pack",
+      "index": 6
+    },
+    {
+      "id": "mesh_cube",
+      "label": "Mesh object",
+      "category": "Scene",
+      "file": "assets/icons/editor_ui/mesh_cube.png",
+      "source": "provided-concept-pack",
+      "index": 7
+    },
+    {
+      "id": "frame_selection",
+      "label": "Frame selection",
+      "category": "Viewport",
+      "file": "assets/icons/editor_ui/frame_selection.png",
+      "source": "provided-concept-pack",
+      "index": 8
+    },
+    {
+      "id": "primitive_cube",
+      "label": "Primitive cube",
+      "category": "Scene",
+      "file": "assets/icons/editor_ui/primitive_cube.png",
+      "source": "provided-concept-pack",
+      "index": 9
+    },
+    {
+      "id": "object_cluster",
+      "label": "Object group",
+      "category": "Scene",
+      "file": "assets/icons/editor_ui/object_cluster.png",
+      "source": "provided-concept-pack",
+      "index": 10
+    },
+    {
+      "id": "wireframe_mesh",
+      "label": "Wireframe mesh",
+      "category": "Scene",
+      "file": "assets/icons/editor_ui/wireframe_mesh.png",
+      "source": "provided-concept-pack",
+      "index": 11
+    },
+    {
+      "id": "spline_area",
+      "label": "Spline / area",
+      "category": "Scene",
+      "file": "assets/icons/editor_ui/spline_area.png",
+      "source": "provided-concept-pack",
+      "index": 12
+    },
+    {
+      "id": "terrain",
+      "label": "Terrain",
+      "category": "World",
+      "file": "assets/icons/editor_ui/terrain.png",
+      "source": "provided-concept-pack",
+      "index": 13
+    },
+    {
+      "id": "vegetation",
+      "label": "Vegetation",
+      "category": "World",
+      "file": "assets/icons/editor_ui/vegetation.png",
+      "source": "provided-concept-pack",
+      "index": 14
+    },
+    {
+      "id": "navmesh",
+      "label": "Navigation mesh",
+      "category": "Navigation",
+      "file": "assets/icons/editor_ui/navmesh.png",
+      "source": "provided-concept-pack",
+      "index": 15
+    },
+    {
+      "id": "collision_volume",
+      "label": "Collision volume",
+      "category": "Physics",
+      "file": "assets/icons/editor_ui/collision_volume.png",
+      "source": "provided-concept-pack",
+      "index": 16
+    },
+    {
+      "id": "particle_emitter",
+      "label": "Particle emitter",
+      "category": "Effects",
+      "file": "assets/icons/editor_ui/particle_emitter.png",
+      "source": "provided-concept-pack",
+      "index": 17
+    },
+    {
+      "id": "audio",
+      "label": "Audio / sound",
+      "category": "Audio",
+      "file": "assets/icons/editor_ui/audio.png",
+      "source": "provided-concept-pack",
+      "index": 18
+    },
+    {
+      "id": "point_light",
+      "label": "Point light",
+      "category": "Lighting",
+      "file": "assets/icons/editor_ui/point_light.png",
+      "source": "provided-concept-pack",
+      "index": 19
+    },
+    {
+      "id": "sun_light",
+      "label": "Sun / directional light",
+      "category": "Lighting",
+      "file": "assets/icons/editor_ui/sun_light.png",
+      "source": "provided-concept-pack",
+      "index": 20
+    },
+    {
+      "id": "fog",
+      "label": "Fog / atmosphere",
+      "category": "World",
+      "file": "assets/icons/editor_ui/fog.png",
+      "source": "provided-concept-pack",
+      "index": 21
+    },
+    {
+      "id": "mask",
+      "label": "Mask / matte",
+      "category": "Rendering",
+      "file": "assets/icons/editor_ui/mask.png",
+      "source": "provided-concept-pack",
+      "index": 22
+    },
+    {
+      "id": "path",
+      "label": "Path / route",
+      "category": "Navigation",
+      "file": "assets/icons/editor_ui/path.png",
+      "source": "provided-concept-pack",
+      "index": 23
+    },
+    {
+      "id": "ai",
+      "label": "AI / character logic",
+      "category": "AI",
+      "file": "assets/icons/editor_ui/ai.png",
+      "source": "provided-concept-pack",
+      "index": 24
+    },
+    {
+      "id": "cinematic_sequence",
+      "label": "Cinematic sequence",
+      "category": "Cinematics",
+      "file": "assets/icons/editor_ui/cinematic_sequence.png",
+      "source": "provided-concept-pack",
+      "index": 25
+    },
+    {
+      "id": "time_ruler",
+      "label": "Time ruler",
+      "category": "Cinematics",
+      "file": "assets/icons/editor_ui/time_ruler.png",
+      "source": "provided-concept-pack",
+      "index": 26
+    },
+    {
+      "id": "layer_tracks",
+      "label": "Layer / track stack",
+      "category": "Cinematics",
+      "file": "assets/icons/editor_ui/layer_tracks.png",
+      "source": "provided-concept-pack",
+      "index": 27
+    },
+    {
+      "id": "keyframe",
+      "label": "Keyframe",
+      "category": "Cinematics",
+      "file": "assets/icons/editor_ui/keyframe.png",
+      "source": "provided-concept-pack",
+      "index": 28
+    },
+    {
+      "id": "video_camera",
+      "label": "Camera recording",
+      "category": "Cinematics",
+      "file": "assets/icons/editor_ui/video_camera.png",
+      "source": "provided-concept-pack",
+      "index": 29
+    },
+    {
+      "id": "director",
+      "label": "Director node",
+      "category": "Cinematics",
+      "file": "assets/icons/editor_ui/director.png",
+      "source": "provided-concept-pack",
+      "index": 30
+    },
+    {
+      "id": "event_trigger",
+      "label": "Event trigger",
+      "category": "Events",
+      "file": "assets/icons/editor_ui/event_trigger.png",
+      "source": "provided-concept-pack",
+      "index": 31
+    },
+    {
+      "id": "curve_editor",
+      "label": "Animation curve",
+      "category": "Cinematics",
+      "file": "assets/icons/editor_ui/curve_editor.png",
+      "source": "provided-concept-pack",
+      "index": 32
+    },
+    {
+      "id": "material_asset",
+      "label": "Material asset",
+      "category": "Materials",
+      "file": "assets/icons/editor_ui/material_asset.png",
+      "source": "provided-concept-pack",
+      "index": 33
+    },
+    {
+      "id": "graph_connection",
+      "label": "Graph connection",
+      "category": "Graph",
+      "file": "assets/icons/editor_ui/graph_connection.png",
+      "source": "provided-concept-pack",
+      "index": 34
+    },
+    {
+      "id": "texture_albedo",
+      "label": "Image / albedo texture",
+      "category": "Materials",
+      "file": "assets/icons/editor_ui/texture_albedo.png",
+      "source": "provided-concept-pack",
+      "index": 35
+    },
+    {
+      "id": "texture_checker",
+      "label": "UV checker texture",
+      "category": "Materials",
+      "file": "assets/icons/editor_ui/texture_checker.png",
+      "source": "provided-concept-pack",
+      "index": 36
+    },
+    {
+      "id": "normal_map",
+      "label": "Normal map",
+      "category": "Materials",
+      "file": "assets/icons/editor_ui/normal_map.png",
+      "source": "provided-concept-pack",
+      "index": 37
+    },
+    {
+      "id": "opacity",
+      "label": "Opacity",
+      "category": "Materials",
+      "file": "assets/icons/editor_ui/opacity.png",
+      "source": "provided-concept-pack",
+      "index": 38
+    },
+    {
+      "id": "color_controls",
+      "label": "Color adjustments",
+      "category": "Materials",
+      "file": "assets/icons/editor_ui/color_controls.png",
+      "source": "provided-concept-pack",
+      "index": 39
+    },
+    {
+      "id": "material_preview",
+      "label": "Material preview",
+      "category": "Materials",
+      "file": "assets/icons/editor_ui/material_preview.png",
+      "source": "provided-concept-pack",
+      "index": 40
+    },
+    {
+      "id": "flow_graph",
+      "label": "Flow graph",
+      "category": "Graph",
+      "file": "assets/icons/editor_ui/flow_graph.png",
+      "source": "provided-concept-pack",
+      "index": 41
+    },
+    {
+      "id": "script_file",
+      "label": "Script file",
+      "category": "Scripting",
+      "file": "assets/icons/editor_ui/script_file.png",
+      "source": "provided-concept-pack",
+      "index": 42
+    },
+    {
+      "id": "script_code",
+      "label": "Code / script",
+      "category": "Scripting",
+      "file": "assets/icons/editor_ui/script_code.png",
+      "source": "provided-concept-pack",
+      "index": 43
+    },
+    {
+      "id": "console",
+      "label": "Console",
+      "category": "Debug",
+      "file": "assets/icons/editor_ui/console.png",
+      "source": "provided-concept-pack",
+      "index": 44
+    },
+    {
+      "id": "comment",
+      "label": "Comment node",
+      "category": "Graph",
+      "file": "assets/icons/editor_ui/comment.png",
+      "source": "provided-concept-pack",
+      "index": 45
+    },
+    {
+      "id": "asset_folder",
+      "label": "Asset folder",
+      "category": "Assets",
+      "file": "assets/icons/editor_ui/asset_folder.png",
+      "source": "provided-concept-pack",
+      "index": 46
+    },
+    {
+      "id": "layout_grid",
+      "label": "Panel layout",
+      "category": "UI",
+      "file": "assets/icons/editor_ui/layout_grid.png",
+      "source": "provided-concept-pack",
+      "index": 47
+    },
+    {
+      "id": "import",
+      "label": "Import / download",
+      "category": "Assets",
+      "file": "assets/icons/editor_ui/import.png",
+      "source": "provided-concept-pack",
+      "index": 48
+    },
+    {
+      "id": "save",
+      "label": "Save",
+      "category": "File",
+      "file": "assets/icons/editor_ui/save.png",
+      "source": "provided-concept-pack",
+      "index": 49
+    },
+    {
+      "id": "open_folder",
+      "label": "Open folder",
+      "category": "File",
+      "file": "assets/icons/editor_ui/open_folder.png",
+      "source": "provided-concept-pack",
+      "index": 50
+    },
+    {
+      "id": "build",
+      "label": "Build / tools",
+      "category": "Build",
+      "file": "assets/icons/editor_ui/build.png",
+      "source": "provided-concept-pack",
+      "index": 51
+    },
+    {
+      "id": "play",
+      "label": "Play",
+      "category": "Playback",
+      "file": "assets/icons/editor_ui/play.png",
+      "source": "provided-concept-pack",
+      "index": 52
+    },
+    {
+      "id": "pause",
+      "label": "Pause",
+      "category": "Playback",
+      "file": "assets/icons/editor_ui/pause.png",
+      "source": "provided-concept-pack",
+      "index": 53
+    },
+    {
+      "id": "stop",
+      "label": "Stop",
+      "category": "Playback",
+      "file": "assets/icons/editor_ui/stop.png",
+      "source": "provided-concept-pack",
+      "index": 54
+    },
+    {
+      "id": "refresh",
+      "label": "Refresh / reload",
+      "category": "Actions",
+      "file": "assets/icons/editor_ui/refresh.png",
+      "source": "provided-concept-pack",
+      "index": 55
+    },
+    {
+      "id": "settings",
+      "label": "Settings",
+      "category": "Actions",
+      "file": "assets/icons/editor_ui/settings.png",
+      "source": "provided-concept-pack",
+      "index": 56
+    },
+    {
+      "id": "add",
+      "label": "Add",
+      "category": "Actions",
+      "file": "assets/icons/editor_ui/add.png",
+      "source": "provided-concept-pack",
+      "index": 57
+    },
+    {
+      "id": "remove",
+      "label": "Remove",
+      "category": "Actions",
+      "file": "assets/icons/editor_ui/remove.png",
+      "source": "provided-concept-pack",
+      "index": 58
+    },
+    {
+      "id": "duplicate",
+      "label": "Duplicate",
+      "category": "Actions",
+      "file": "assets/icons/editor_ui/duplicate.png",
+      "source": "provided-concept-pack",
+      "index": 59
+    },
+    {
+      "id": "link",
+      "label": "Link",
+      "category": "Actions",
+      "file": "assets/icons/editor_ui/link.png",
+      "source": "provided-concept-pack",
+      "index": 60
+    },
+    {
+      "id": "visibility",
+      "label": "Visibility",
+      "category": "Scene",
+      "file": "assets/icons/editor_ui/visibility.png",
+      "source": "provided-concept-pack",
+      "index": 61
+    },
+    {
+      "id": "lock",
+      "label": "Lock",
+      "category": "Scene",
+      "file": "assets/icons/editor_ui/lock.png",
+      "source": "provided-concept-pack",
+      "index": 62
+    },
+    {
+      "id": "warning",
+      "label": "Warning",
+      "category": "Status",
+      "file": "assets/icons/editor_ui/warning.png",
+      "source": "provided-concept-pack",
+      "index": 63
+    },
+    {
+      "id": "delete",
+      "label": "Delete",
+      "category": "Actions",
+      "file": "assets/icons/editor_ui/delete.png",
+      "source": "provided-concept-pack",
+      "index": 64
+    },
+    {
+      "id": "animation_clip",
+      "label": "Animation clip",
+      "category": "Animation",
+      "file": "assets/icons/editor_ui/animation_clip.png",
+      "svg": "assets/icons/editor_ui/animation_clip.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "audio_controls",
+      "label": "Audio controls",
+      "category": "Audio",
+      "file": "assets/icons/editor_ui/audio_controls.png",
+      "svg": "assets/icons/editor_ui/audio_controls.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "behavior_tree",
+      "label": "Behavior tree",
+      "category": "AI",
+      "file": "assets/icons/editor_ui/behavior_tree.png",
+      "svg": "assets/icons/editor_ui/behavior_tree.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "build_manifest",
+      "label": "Build manifest",
+      "category": "Build",
+      "file": "assets/icons/editor_ui/build_manifest.png",
+      "svg": "assets/icons/editor_ui/build_manifest.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "condition_node",
+      "label": "Condition node",
+      "category": "Events",
+      "file": "assets/icons/editor_ui/condition_node.png",
+      "svg": "assets/icons/editor_ui/condition_node.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "csg_boolean",
+      "label": "CSG Boolean",
+      "category": "Modeling",
+      "file": "assets/icons/editor_ui/csg_boolean.png",
+      "svg": "assets/icons/editor_ui/csg_boolean.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "decal_stamp",
+      "label": "Decal stamp",
+      "category": "Rendering",
+      "file": "assets/icons/editor_ui/decal_stamp.png",
+      "svg": "assets/icons/editor_ui/decal_stamp.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "drs_rules",
+      "label": "Dynamic response rules",
+      "category": "AI",
+      "file": "assets/icons/editor_ui/drs_rules.png",
+      "svg": "assets/icons/editor_ui/drs_rules.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "event_condition",
+      "label": "Event condition",
+      "category": "Events",
+      "file": "assets/icons/editor_ui/event_condition.png",
+      "svg": "assets/icons/editor_ui/event_condition.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "event_timeline",
+      "label": "Event timeline marker",
+      "category": "Events",
+      "file": "assets/icons/editor_ui/event_timeline.png",
+      "svg": "assets/icons/editor_ui/event_timeline.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "facial_rig",
+      "label": "Facial rig",
+      "category": "Animation",
+      "file": "assets/icons/editor_ui/facial_rig.png",
+      "svg": "assets/icons/editor_ui/facial_rig.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "foliage_brush",
+      "label": "Foliage paint brush",
+      "category": "World",
+      "file": "assets/icons/editor_ui/foliage_brush.png",
+      "svg": "assets/icons/editor_ui/foliage_brush.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "game_variable",
+      "label": "Game variable",
+      "category": "Scripting",
+      "file": "assets/icons/editor_ui/game_variable.png",
+      "svg": "assets/icons/editor_ui/game_variable.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "heightmap",
+      "label": "Heightmap",
+      "category": "World",
+      "file": "assets/icons/editor_ui/heightmap.png",
+      "svg": "assets/icons/editor_ui/heightmap.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "layer_stack",
+      "label": "Layer stack",
+      "category": "Scene",
+      "file": "assets/icons/editor_ui/layer_stack.png",
+      "svg": "assets/icons/editor_ui/layer_stack.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "level_scene",
+      "label": "Scene / Level",
+      "category": "Scene",
+      "file": "assets/icons/editor_ui/level_scene.png",
+      "svg": "assets/icons/editor_ui/level_scene.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "mannequin_fragment",
+      "label": "Mannequin fragment",
+      "category": "Animation",
+      "file": "assets/icons/editor_ui/mannequin_fragment.png",
+      "svg": "assets/icons/editor_ui/mannequin_fragment.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "material_graph",
+      "label": "Material graph",
+      "category": "Materials",
+      "file": "assets/icons/editor_ui/material_graph.png",
+      "svg": "assets/icons/editor_ui/material_graph.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "object_reference",
+      "label": "Object reference",
+      "category": "Scene",
+      "file": "assets/icons/editor_ui/object_reference.png",
+      "svg": "assets/icons/editor_ui/object_reference.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "plugin_puzzle",
+      "label": "Plugin / extension",
+      "category": "Plugins",
+      "file": "assets/icons/editor_ui/plugin_puzzle.png",
+      "svg": "assets/icons/editor_ui/plugin_puzzle.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "prefab_asset",
+      "label": "Prefab asset",
+      "category": "Scene",
+      "file": "assets/icons/editor_ui/prefab_asset.png",
+      "svg": "assets/icons/editor_ui/prefab_asset.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "profiler_graph",
+      "label": "Profiler graph",
+      "category": "Diagnostics",
+      "file": "assets/icons/editor_ui/profiler_graph.png",
+      "svg": "assets/icons/editor_ui/profiler_graph.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "project_file",
+      "label": "Project file",
+      "category": "Project",
+      "file": "assets/icons/editor_ui/project_file.png",
+      "svg": "assets/icons/editor_ui/project_file.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "project_settings",
+      "label": "Project settings",
+      "category": "Project",
+      "file": "assets/icons/editor_ui/project_settings.png",
+      "svg": "assets/icons/editor_ui/project_settings.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "redo",
+      "label": "Redo",
+      "category": "Editing",
+      "file": "assets/icons/editor_ui/redo.png",
+      "svg": "assets/icons/editor_ui/redo.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "scene_group",
+      "label": "Scene group",
+      "category": "Scene",
+      "file": "assets/icons/editor_ui/scene_group.png",
+      "svg": "assets/icons/editor_ui/scene_group.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "scene_sequence",
+      "label": "Scene build sequence",
+      "category": "Build",
+      "file": "assets/icons/editor_ui/scene_sequence.png",
+      "svg": "assets/icons/editor_ui/scene_sequence.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "shader_cache",
+      "label": "Shader binary cache",
+      "category": "Rendering",
+      "file": "assets/icons/editor_ui/shader_cache.png",
+      "svg": "assets/icons/editor_ui/shader_cache.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "shader_compile",
+      "label": "Shader compile",
+      "category": "Rendering",
+      "file": "assets/icons/editor_ui/shader_compile.png",
+      "svg": "assets/icons/editor_ui/shader_compile.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "smart_object",
+      "label": "Smart object",
+      "category": "AI",
+      "file": "assets/icons/editor_ui/smart_object.png",
+      "svg": "assets/icons/editor_ui/smart_object.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "terrain_hole",
+      "label": "Terrain hole brush",
+      "category": "World",
+      "file": "assets/icons/editor_ui/terrain_hole.png",
+      "svg": "assets/icons/editor_ui/terrain_hole.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "undo",
+      "label": "Undo",
+      "category": "Editing",
+      "file": "assets/icons/editor_ui/undo.png",
+      "svg": "assets/icons/editor_ui/undo.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "uqs_query",
+      "label": "UQS query",
+      "category": "AI",
+      "file": "assets/icons/editor_ui/uqs_query.png",
+      "svg": "assets/icons/editor_ui/uqs_query.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "vector3",
+      "label": "3D vector",
+      "category": "Math",
+      "file": "assets/icons/editor_ui/vector3.png",
+      "svg": "assets/icons/editor_ui/vector3.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "world_streaming",
+      "label": "World streaming cells",
+      "category": "World",
+      "file": "assets/icons/editor_ui/world_streaming.png",
+      "svg": "assets/icons/editor_ui/world_streaming.svg",
+      "source": "newly-created-for-editor"
+    },
+    {
+      "id": "job_system",
+      "label": "Job system / workers",
+      "category": "CPU-Threading",
+      "file": "assets/icons/editor_ui/job_system.png",
+      "svg": "assets/icons/editor_ui/job_system.svg",
+      "source": "newly-created-for-editor"
+    }
+  ]
+}

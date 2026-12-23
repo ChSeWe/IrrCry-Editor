@@ -1,8 +1,13 @@
 function(irrcry_apply_warnings target_name)
     if(MSVC)
         target_compile_options(${target_name} PRIVATE
-            /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus
+            /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus /Zc:preprocessor
         )
+        if(IRRCRY_ENABLE_EXTENDED_WARNINGS)
+            # /analyze is target-scoped: third-party/imported code is not modified
+            # unless a project target explicitly compiles those sources.
+            target_compile_options(${target_name} PRIVATE /analyze)
+        endif()
         if(IRRCRY_WARNINGS_AS_ERRORS)
             target_compile_options(${target_name} PRIVATE /WX)
         endif()
@@ -10,6 +15,19 @@ function(irrcry_apply_warnings target_name)
         target_compile_options(${target_name} PRIVATE
             -Wall -Wextra -Wpedantic
         )
+        if(IRRCRY_ENABLE_EXTENDED_WARNINGS)
+            target_compile_options(${target_name} PRIVATE
+                -Wconversion
+                -Wsign-conversion
+                -Wshadow
+                -Wformat=2
+                -Wundef
+                -Wcast-align
+                -Wnull-dereference
+                -Wdouble-promotion
+                -Wimplicit-fallthrough
+            )
+        endif()
         if(IRRCRY_WARNINGS_AS_ERRORS)
             target_compile_options(${target_name} PRIVATE -Werror)
         endif()

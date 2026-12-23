@@ -21,11 +21,49 @@
 #include <iomanip>
 #include <iterator>
 #include <sstream>
+#include <random>
+#include <array>
+#include <type_traits>
 #include <utility>
+#include <unordered_set>
 
 namespace irrcry::engine {
 
 namespace {
+std::string serializeBehaviorBlackboard(const authoring::behavior::Blackboard& board) {
+    using J = core::json::Value;
+    J::Object root;
+    for (const auto& [key, value] : board) {
+        J::Object entry;
+        std::visit([&](const auto& v) {
+            using T = std::decay_t<decltype(v)>;
+            if constexpr (std::is_same_v<T, bool>) { entry["type"]="bool"; entry["value"]=v; }
+            else if constexpr (std::is_same_v<T, double>) { entry["type"]="double"; entry["value"]=v; }
+            else if constexpr (std::is_same_v<T, std::int64_t>) { entry["type"]="int64"; entry["value"]=double(v); }
+            else if constexpr (std::is_same_v<T, std::string>) { entry["type"]="string"; entry["value"]=v; }
+            else { entry["type"]="vec3"; entry["value"]=J::Array{v.x,v.y,v.z}; }
+        }, value);
+        root[key]=std::move(entry);
+    }
+    return core::json::dump(J(std::move(root)));
+}
+bool parseBehaviorBlackboard(std::string_view json, authoring::behavior::Blackboard& out) {
+    try {
+        const auto root=core::json::Parser(json).parse(); if(!root.isObject()) return false;
+        authoring::behavior::Blackboard temp;
+        for(const auto&[key,entry]:root.object()) {
+            const auto* type=entry.get("type"); const auto* value=entry.get("value");
+            if(!type||!type->isString()||!value) return false;
+            if(type->string()=="bool"&&value->isBool()) temp[key]=value->boolean();
+            else if(type->string()=="double"&&value->isNumber()) temp[key]=value->number();
+            else if(type->string()=="int64"&&value->isNumber()&&std::floor(value->number())==value->number()) temp[key]=static_cast<std::int64_t>(value->number());
+            else if(type->string()=="string"&&value->isString()) temp[key]=value->string();
+            else if(type->string()=="vec3"&&value->isArray()&&value->array().size()==3&&value->array()[0].isNumber()&&value->array()[1].isNumber()&&value->array()[2].isNumber()) temp[key]=core::Vec3{float(value->array()[0].number()),float(value->array()[1].number()),float(value->array()[2].number())};
+            else return false;
+        }
+        out=std::move(temp); return true;
+    } catch(...) { return false; }
+}
 constexpr irr::s32 kPickableIdMask = 0x00000001;
 constexpr irr::s32 kNonPickableId  = 0;
 
@@ -348,6 +386,7 @@ void IrrlichtSceneService::clearScene() {
     m_audio.stopAll();
     m_trackView.clear();
     m_levelEvents.clear();
+    m_levelGuid = assetfmt::Guid{};
 
     m_defaultLayerId = {};
     m_demoCubeId = {};
@@ -817,6 +856,40 @@ void IrrlichtSceneService::tickEntityAnimations() {
     }
 }
 
+bool IrrlichtSceneService::setParticleEmitterProfile(
+    core::EntityId entityId, const runtime::ParticleEmitterConfig& config, core::Vec3 extents) {
+    if (!isAttached() || !entityId.isValid() || !std::isfinite(config.particlesPerSecond) ||
+        !std::isfinite(config.particleLifetimeSec) || !std::isfinite(config.speedMin) ||
+        !std::isfinite(config.speedMax) || config.particlesPerSecond < 0.0f ||
+        config.particleLifetimeSec <= 0.0f || config.speedMin < 0.0f ||
+        config.speedMax < config.speedMin || config.maxParticles == 0) return false;
+    const auto found = m_entityToNode.find(entityId);
+    if (found == m_entityToNode.end() || found->second == nullptr) return false;
+    auto* particleNode = dynamic_cast<irr::scene::IParticleSystemSceneNode*>(found->second);
+    if (particleNode == nullptr) return false;
+
+    auto saneExtent = [](float v) { return std::isfinite(v) ? std::clamp(std::abs(v), 0.05f, 1000.0f) : 1.0f; };
+    extents = {saneExtent(extents.x), saneExtent(extents.y), saneExtent(extents.z)};
+    const float capacityRate = float(config.maxParticles) / config.particleLifetimeSec;
+    const float rate = std::clamp(config.particlesPerSecond, 0.0f, std::min(100000.0f, capacityRate));
+    const auto minRate = static_cast<irr::u32>(std::floor(rate));
+    const auto maxRate = static_cast<irr::u32>(std::ceil(rate));
+    const auto minLife = static_cast<irr::u32>(std::clamp(config.particleLifetimeSec * 1000.0f * 0.9f, 1.0f, 600000.0f));
+    const auto maxLife = static_cast<irr::u32>(std::clamp(config.particleLifetimeSec * 1000.0f * 1.1f, float(minLife), 600000.0f));
+    const float speed = (config.speedMin + config.speedMax) * 0.5f;
+    const auto spreadDegrees = static_cast<irr::s32>(std::clamp(config.spreadRadians * 57.2957795f, 0.0f, 180.0f));
+    const irr::core::aabbox3d<irr::f32> bounds(-extents.x, -extents.y, -extents.z, extents.x, extents.y, extents.z);
+    auto* emitter = particleNode->createBoxEmitter(
+        bounds, irr::core::vector3df(0.0f, speed, 0.0f), minRate, maxRate,
+        irr::video::SColor(0, 255, 165, 65), irr::video::SColor(0, 255, 225, 120),
+        minLife, maxLife, spreadDegrees,
+        irr::core::dimension2df(0.08f, 0.08f), irr::core::dimension2df(0.42f, 0.42f));
+    if (emitter == nullptr) return false;
+    particleNode->setEmitter(emitter);
+    emitter->drop();
+    return true;
+}
+
 bool IrrlichtSceneService::setEntityMaterial(core::EntityId entityId, const MaterialParams& mat) {
     auto it = m_entities.find(entityId);
     if (it == m_entities.end()) return false;
@@ -1008,6 +1081,20 @@ bool IrrlichtSceneService::setAITarget(core::EntityId id, const core::Vec3& targ
     return m_ai.setTarget(id, target, m_components);
 }
 
+bool IrrlichtSceneService::setEntityBehaviorTree(core::EntityId id, authoring::behavior::Tree tree,
+                                                 authoring::behavior::Blackboard blackboard) {
+    if (!id.isValid() || !m_entities.contains(id) || !tree.validate().empty()) return false;
+    auto* component = m_components.findComponent<core::AIBehaviorComponent>(id);
+    if (component == nullptr) component = m_components.addComponent<core::AIBehaviorComponent>(id);
+    if (component == nullptr) return false;
+    component->behaviorTreeName = "AuthoringBehaviorTree";
+    component->enabled = true;
+    component->behaviorTreeJson = tree.toJson();
+    component->behaviorBlackboardJson = serializeBehaviorBlackboard(blackboard);
+    return m_ai.setBehaviorTree(id, std::move(tree), std::move(blackboard));
+}
+
+
 std::optional<core::Vec2> IrrlichtSceneService::getNode2DPosition(core::Node2DId id) const {
     if (auto rec = m_scene2D.getNode2D(id)) {
         return rec->transform.positionPx;
@@ -1126,8 +1213,24 @@ std::vector<SceneEntityRecord> IrrlichtSceneService::entitiesInLayer(core::Layer
 
 void IrrlichtSceneService::applyEnvironment(const EnvironmentSettings& settings) {
     m_environment = settings;
+    if (!std::isfinite(m_environment.timeOfDay)) m_environment.timeOfDay = 13.5f;
+    m_environment.timeOfDay = std::fmod(m_environment.timeOfDay, 24.0f);
+    if (m_environment.timeOfDay < 0.0f) m_environment.timeOfDay += 24.0f;
+    if (!std::isfinite(m_environment.fogStart)) m_environment.fogStart = 35.0f;
+    if (!std::isfinite(m_environment.fogEnd)) m_environment.fogEnd = 140.0f;
+    if (!std::isfinite(m_environment.fogDensity)) m_environment.fogDensity = 0.01f;
+    m_environment.fogStart = std::clamp(m_environment.fogStart, 0.0f, 100000.0f);
+    m_environment.fogEnd = std::clamp(m_environment.fogEnd, m_environment.fogStart + 0.01f, 100000.0f);
+    m_environment.fogDensity = std::clamp(m_environment.fogDensity, 0.0f, 1.0f);
+    m_environment.fogR = std::clamp(m_environment.fogR, 0, 255);
+    m_environment.fogG = std::clamp(m_environment.fogG, 0, 255);
+    m_environment.fogB = std::clamp(m_environment.fogB, 0, 255);
+    if (!std::isfinite(m_environment.wind.x)) m_environment.wind.x = 0.0f;
+    if (!std::isfinite(m_environment.wind.y)) m_environment.wind.y = 0.0f;
+    if (!std::isfinite(m_environment.wind.z)) m_environment.wind.z = 0.0f;
     core::CVarSystem::instance().setFloat("e_timeOfDay", m_environment.timeOfDay);
     core::CVarSystem::instance().setFloat("e_fogDistance", m_environment.fogEnd);
+    core::CVarSystem::instance().setFloat("e_fogDensity", m_environment.fogDensity);
 
     if (!isAttached()) return;
 
@@ -1147,7 +1250,7 @@ void IrrlichtSceneService::applyEnvironment(const EnvironmentSettings& settings)
         irr::video::EFT_FOG_LINEAR,
         m_environment.fogStart,
         m_environment.fogEnd,
-        0.01f,
+        m_environment.fogDensity,
         true,
         false
     );
@@ -1332,7 +1435,8 @@ void IrrlichtSceneService::assignGroup(const std::string& groupName, const std::
 bool IrrlichtSceneService::savePrefabToFile(
     const std::vector<core::EntityId>& memberIds,
     const std::string& filePath,
-    std::string* outError
+    std::string* outError,
+    bool detachExternalParents
 ) const {
     if (memberIds.empty()) {
         if (outError) *outError = "No entities selected for prefab export.";
@@ -1345,13 +1449,25 @@ bool IrrlichtSceneService::savePrefabToFile(
         return false;
     }
 
+    std::unordered_set<std::uint64_t> includedIds;
+    includedIds.reserve(memberIds.size());
+    for (const core::EntityId id : memberIds) if (id.isValid()) includedIds.insert(id.value);
+
     std::ostringstream oss;
     oss << std::setprecision(5);
     oss << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     oss << "<CryPrefab version=\"1\">\n";
     oss << "  <Entities>\n";
+    std::unordered_set<std::uint64_t> writtenIds;
     for (core::EntityId id : memberIds) {
+        if (!id.isValid() || !writtenIds.insert(id.value).second) continue;
         if (auto rec = getEntity(id)) {
+            if (detachExternalParents && rec->parentId.isValid() &&
+                !includedIds.contains(rec->parentId.value)) {
+                // A copied child selected without its original parent becomes a
+                // detached prefab root. Internal parent links remain unchanged.
+                rec->parentId = {};
+            }
             writeEntityXml(oss, *rec, m_components, 4);
         }
     }
@@ -1395,6 +1511,10 @@ std::vector<core::EntityId> IrrlichtSceneService::instantiatePrefabFromFile(
 
     std::unordered_map<std::uint64_t, core::EntityId> legacyToNew;
     std::vector<std::pair<core::EntityId, std::uint64_t>> pendingParents;
+    auto rollback = [&]() noexcept {
+        for (auto it = spawned.rbegin(); it != spawned.rend(); ++it) (void)destroyEntity(*it);
+        spawned.clear();
+    };
     for (const auto& child : root.children) {
         if (child.tag != "Entities") continue;
         for (const auto& ee : child.children) {
@@ -1404,11 +1524,15 @@ std::vector<core::EntityId> IrrlichtSceneService::instantiatePrefabFromFile(
             const std::string group = ee.attrs.contains("group") ? ee.attrs.at("group") : "PrefabGroup";
             const std::string asset = ee.attrs.contains("assetPath") ? ee.attrs.at("assetPath") : "";
             const bool vis = ee.attrs.contains("visible") ? parseBool(ee.attrs.at("visible"), true) : true;
+            const std::uint64_t oldParent = ee.attrs.contains("parentId") ? parseU64(ee.attrs.at("parentId")) : 0;
 
             core::Transform tf;
-            tf.position.x = parseFloat(ee.attrs.contains("px") ? ee.attrs.at("px") : "0") + offset.x;
-            tf.position.y = parseFloat(ee.attrs.contains("py") ? ee.attrs.at("py") : "0") + offset.y;
-            tf.position.z = parseFloat(ee.attrs.contains("pz") ? ee.attrs.at("pz") : "0") + offset.z;
+            // Prefab offsets are applied to hierarchy roots only. Offsetting
+            // every local child transform would distort the copied hierarchy.
+            const core::Vec3 rootOffset = oldParent == 0 ? offset : core::Vec3{};
+            tf.position.x = parseFloat(ee.attrs.contains("px") ? ee.attrs.at("px") : "0") + rootOffset.x;
+            tf.position.y = parseFloat(ee.attrs.contains("py") ? ee.attrs.at("py") : "0") + rootOffset.y;
+            tf.position.z = parseFloat(ee.attrs.contains("pz") ? ee.attrs.at("pz") : "0") + rootOffset.z;
             tf.rotationEulerDeg.x = parseFloat(ee.attrs.contains("rx") ? ee.attrs.at("rx") : "0");
             tf.rotationEulerDeg.y = parseFloat(ee.attrs.contains("ry") ? ee.attrs.at("ry") : "0");
             tf.rotationEulerDeg.z = parseFloat(ee.attrs.contains("rz") ? ee.attrs.at("rz") : "0");
@@ -1417,11 +1541,18 @@ std::vector<core::EntityId> IrrlichtSceneService::instantiatePrefabFromFile(
             tf.scale.z = parseFloat(ee.attrs.contains("sz") ? ee.attrs.at("sz") : "1", 1.0f);
 
             const core::EntityId newId = createEntity(kind, name, m_defaultLayerId, tf, vis, {}, asset, group);
-            if (!newId.isValid()) continue;
+            if (!newId.isValid()) {
+                rollback();
+                if (outError) *outError = "Scene rejected an entity while instantiating prefab '" + filePath + "'; the entire drop was rolled back.";
+                return {};
+            }
             spawned.push_back(newId);
             const std::uint64_t oldId = ee.attrs.contains("id") ? parseU64(ee.attrs.at("id")) : 0;
-            if (oldId != 0) legacyToNew.insert_or_assign(oldId, newId);
-            const std::uint64_t oldParent = ee.attrs.contains("parentId") ? parseU64(ee.attrs.at("parentId")) : 0;
+            if (oldId != 0 && !legacyToNew.emplace(oldId, newId).second) {
+                rollback();
+                if (outError) *outError = "Prefab contains duplicate legacy entity id " + std::to_string(oldId) + "; the entire drop was rolled back.";
+                return {};
+            }
             if (oldParent != 0) pendingParents.emplace_back(newId, oldParent);
 
             for (const auto& sub : ee.children) {
@@ -1435,18 +1566,176 @@ std::vector<core::EntityId> IrrlichtSceneService::instantiatePrefabFromFile(
     }
     for (const auto& [childId, oldParent] : pendingParents) {
         const auto parent = legacyToNew.find(oldParent);
-        if (parent != legacyToNew.end()) (void)setEntityParent(childId, parent->second);
+        if (parent == legacyToNew.end() || !setEntityParent(childId, parent->second)) {
+            rollback();
+            if (outError) *outError = "Prefab has an unresolved or invalid parent reference " + std::to_string(oldParent) + "; the entire drop was rolled back.";
+            return {};
+        }
     }
+    if (outError) outError->clear();
     return spawned;
 }
 
 bool IrrlichtSceneService::saveLevelToFile(const std::string& filePath, std::string* outError) const {
+    const std::filesystem::path destination = core::pathFromUtf8(filePath);
+    std::string extension = destination.extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    if (extension == ".elbin") {
+        if (outError) *outError = ".elbin is a cooked, read-only level format. Save the editable source as .elevel and use the level cooker to produce .elbin.";
+        return false;
+    }
+    if (!extension.empty() && extension != ".elevel" && extension != ".crylevel" && extension != ".xml") {
+        if (outError) *outError = "Unsupported level output extension. Use .elevel (recommended) or .crylevel/.xml for legacy export.";
+        return false;
+    }
+#if defined(IRRCRY_HAVE_LEVEL_FORMAT) && IRRCRY_HAVE_LEVEL_FORMAT
+    if (extension.empty() || extension == ".elevel") {
+        level::LevelDocument document;
+        document.name = core::pathToUtf8(destination.stem());
+        if (document.name.empty()) document.name = "Untitled";
+        document.mode = level::LevelMode::Hybrid;
+        if (m_levelGuid.isZero()) {
+            std::array<std::uint8_t, 16> bytes{};
+            std::random_device random;
+            for (auto& byte : bytes) byte = static_cast<std::uint8_t>(random());
+            bytes[6] = static_cast<std::uint8_t>((bytes[6] & 0x0f) | 0x40);
+            bytes[8] = static_cast<std::uint8_t>((bytes[8] & 0x3f) | 0x80);
+            m_levelGuid = assetfmt::Guid::fromBytes(bytes);
+        }
+        document.levelGuid = m_levelGuid;
+
+        document.environment.timeOfDay = m_environment.timeOfDay;
+        document.environment.fogStart = m_environment.fogStart;
+        document.environment.fogEnd = m_environment.fogEnd;
+        document.environment.fogDensity = m_environment.fogDensity;
+        document.environment.fogEnabled = m_environment.fogEnabled;
+        document.environment.fogR = m_environment.fogR;
+        document.environment.fogG = m_environment.fogG;
+        document.environment.fogB = m_environment.fogB;
+        document.environment.wind = m_environment.wind;
+        document.terrain.visible = m_terrain.isVisible();
+        document.terrain.heightData = m_terrain.serializeHeights();
+        document.terrain.paintData = m_terrain.serializePaintLayers();
+        document.events = m_levelEvents;
+
+        for (const auto& layer : layers()) {
+            document.layers.push_back({layer.id.value, layer.name, layer.visible, layer.frozen});
+        }
+
+        auto addInt = [](level::LevelComponent& c, const char* name, std::int64_t value) {
+            level::ComponentParamValue p; p.kind=level::ComponentParamValue::Kind::Int; p.intValue=value; c.params.emplace_back(name,std::move(p));
+        };
+        auto addFloat = [](level::LevelComponent& c, const char* name, float value) {
+            level::ComponentParamValue p; p.kind=level::ComponentParamValue::Kind::Float; p.floatValue=value; c.params.emplace_back(name,std::move(p));
+        };
+        auto addBool = [](level::LevelComponent& c, const char* name, bool value) {
+            level::ComponentParamValue p; p.kind=level::ComponentParamValue::Kind::Bool; p.boolValue=value; c.params.emplace_back(name,std::move(p));
+        };
+        auto addVec3 = [](level::LevelComponent& c, const char* name, const core::Vec3& value) {
+            level::ComponentParamValue p; p.kind=level::ComponentParamValue::Kind::Vec3; p.vec3Value=value; c.params.emplace_back(name,std::move(p));
+        };
+        auto addString = [](level::LevelComponent& c, const char* name, const std::string& value) {
+            level::ComponentParamValue p; p.kind=level::ComponentParamValue::Kind::String; p.textValue=value; c.params.emplace_back(name,std::move(p));
+        };
+
+        for (const auto& record : entities()) {
+            level::LevelEntity entity;
+            entity.id = record.id.value;
+            entity.name = record.name;
+            entity.kind = static_cast<std::uint32_t>(record.kind);
+            entity.layerId = record.layerId.value;
+            entity.transform = record.transform;
+            entity.visible = record.visible;
+            entity.parentId = record.parentId.value;
+            entity.assetPath = record.assetPath;
+            {
+                level::LevelMaterial material;
+                for (int i=0;i<4;++i) material.textureLayers[i]=record.material.textureLayer(i);
+                material.diffuseR=record.material.diffuseR; material.diffuseG=record.material.diffuseG;
+                material.diffuseB=record.material.diffuseB; material.diffuseA=record.material.diffuseA;
+                material.ambientR=record.material.ambientR; material.ambientG=record.material.ambientG; material.ambientB=record.material.ambientB;
+                material.specularR=record.material.specularR; material.specularG=record.material.specularG; material.specularB=record.material.specularB;
+                material.emissiveR=record.material.emissiveR; material.emissiveG=record.material.emissiveG; material.emissiveB=record.material.emissiveB;
+                material.shininess=record.material.shininess; material.wireframe=record.material.wireframe;
+                material.lighting=record.material.lighting; material.backfaceCulling=record.material.backfaceCulling;
+                material.transparent=record.material.transparent;
+                entity.material=std::move(material);
+            }
+            for (const auto& component : m_components.componentsForEntity(record.id)) {
+                if (!component) continue;
+                level::LevelComponent saved;
+                saved.componentKind=static_cast<std::uint8_t>(component->kind());
+                saved.enabled=component->enabled;
+                if (const auto* body=dynamic_cast<const core::RigidBodyComponent*>(component.get())) {
+                    addInt(saved,"motionType",body->motionType); addInt(saved,"shapeType",body->shapeType);
+                    addFloat(saved,"mass",body->mass); addBool(saved,"isStatic",body->isStatic);
+                    addBool(saved,"useGravity",body->useGravity); addFloat(saved,"gravityScale",body->gravityScale);
+                    addFloat(saved,"friction",body->friction); addFloat(saved,"restitution",body->restitution);
+                    addFloat(saved,"linearDamping",body->linearDamping); addBool(saved,"ccdEnabled",body->ccdEnabled);
+                    addVec3(saved,"velocity",body->velocity); addVec3(saved,"halfExtents",body->halfExtents);
+                    addFloat(saved,"radius",body->radius); addFloat(saved,"halfHeight",body->halfHeight);
+                } else if (const auto* trigger=dynamic_cast<const core::TriggerVolumeComponent*>(component.get())) {
+                    addVec3(saved,"halfExtents",trigger->halfExtents); addString(saved,"eventName",trigger->eventName);
+                } else if (const auto* source=dynamic_cast<const core::AudioSourceComponent*>(component.get())) {
+                    addString(saved,"audioTrigger",source->audioTrigger); addFloat(saved,"volume",source->volume);
+                    addFloat(saved,"maxDistance",source->maxDistance); addBool(saved,"occlusionEnabled",source->occlusionEnabled);
+                    addBool(saved,"loop",source->loop);
+                } else if (const auto* behavior=dynamic_cast<const core::AIBehaviorComponent*>(component.get())) {
+                    addString(saved,"behaviorTreeName",behavior->behaviorTreeName); addString(saved,"behaviorTreeJson",behavior->behaviorTreeJson);
+                    addString(saved,"behaviorBlackboardJson",behavior->behaviorBlackboardJson); addFloat(saved,"moveSpeed",behavior->moveSpeed);
+                    addFloat(saved,"sightRange",behavior->sightRange); addVec3(saved,"patrolTarget",behavior->patrolTarget);
+                } else if (const auto* cloth=dynamic_cast<const core::ClothWindComponent*>(component.get())) {
+                    addFloat(saved,"windSensitivity",cloth->windSensitivity); addFloat(saved,"damping",cloth->damping);
+                } else if (const auto* instance=dynamic_cast<const core::PrefabInstanceComponent*>(component.get())) {
+                    addString(saved,"prefabGuid",instance->prefabGuid); addString(saved,"instanceGuid",instance->instanceGuid);
+                    addString(saved,"localNodeId",instance->localNodeId); addString(saved,"parentNodeId",instance->parentNodeId);
+                    addInt(saved,"parentEntity",static_cast<std::int64_t>(instance->parentEntity.value));
+                }
+                entity.components.push_back(std::move(saved));
+            }
+            if (const auto script=m_scriptComponents.find(record.id); script!=m_scriptComponents.end()) entity.script=script->second;
+            if (const auto stride=m_csspStrideHints.find(record.id); stride!=m_csspStrideHints.end()) entity.strideHint=stride->second;
+            document.entities.push_back(std::move(entity));
+        }
+
+        const auto& tileMap=m_scene2D.tileMap();
+        level::LevelTileMap tilemap;
+        tilemap.name="Main";
+        tilemap.cellSizePx=static_cast<std::uint32_t>(tileMap.tileSizePx());
+        tilemap.width=static_cast<std::uint32_t>(tileMap.cols());
+        tilemap.height=static_cast<std::uint32_t>(tileMap.rows());
+        tilemap.cells.reserve(static_cast<std::size_t>(tilemap.width)*tilemap.height);
+        for (int y=0;y<tileMap.rows();++y) for (int x=0;x<tileMap.cols();++x) {
+            const auto cell=tileMap.getTile(x,y);
+            std::uint8_t flags=0;
+            if (cell.physicsSolid) flags|=1u;
+            if (cell.oneWayPlatform) flags|=2u;
+            if (!cell.navWalkable) flags|=4u;
+            tilemap.cells.push_back({cell.tileId,cell.bitmask,flags});
+        }
+        document.tilemaps.push_back(std::move(tilemap));
+
+        if (!level::saveELevel(destination, document, outError)) return false;
+        if (outError) outError->clear();
+        return true;
+    }
+#else
+    if (extension.empty() || extension == ".elevel") {
+        if (outError) *outError = ".elevel support is disabled in this build; enable the project/level-format module or use the legacy .crylevel export explicitly.";
+        return false;
+    }
+#endif
+
+    if (extension != ".crylevel" && extension != ".xml") {
+        if (outError) *outError = "Legacy XML export requires a .crylevel or .xml extension.";
+        return false;
+    }
+    // Explicit legacy path for older external tools and importers.
     std::ofstream file(core::pathFromUtf8(filePath), std::ios::binary | std::ios::trunc);
     if (!file.is_open()) {
         if (outError) *outError = "Cannot open level file for writing: " + filePath;
         return false;
     }
-
     std::ostringstream oss;
     oss << std::setprecision(5);
     oss << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
@@ -1454,35 +1743,32 @@ bool IrrlichtSceneService::saveLevelToFile(const std::string& filePath, std::str
     oss << "  <Environment timeOfDay=\"" << m_environment.timeOfDay
         << "\" fogStart=\"" << m_environment.fogStart
         << "\" fogEnd=\"" << m_environment.fogEnd
+        << "\" fogDensity=\"" << m_environment.fogDensity
         << "\" fogEnabled=\"" << (m_environment.fogEnabled ? 1 : 0)
         << "\" fogR=\"" << m_environment.fogR
         << "\" fogG=\"" << m_environment.fogG
         << "\" fogB=\"" << m_environment.fogB
         << "\" windX=\"" << m_environment.wind.x
+        << "\" windY=\"" << m_environment.wind.y
         << "\" windZ=\"" << m_environment.wind.z << "\" />\n";
     oss << "  <Terrain visible=\"" << (m_terrain.isVisible() ? 1 : 0)
         << "\" heights=\"" << m_terrain.serializeHeights() << "\" />\n";
-
     oss << "  <Layers>\n";
     for (const auto& layer : layers()) {
         oss << "    <Layer id=\"" << layer.id.value << "\" name=\"" << escapeXml(layer.name)
             << "\" visible=\"" << (layer.visible ? 1 : 0)
             << "\" frozen=\"" << (layer.frozen ? 1 : 0) << "\" />\n";
     }
-    oss << "  </Layers>\n";
-
-    oss << "  <Entities>\n";
-    for (const auto& rec : entities()) {
-        writeEntityXml(oss, rec, m_components, 4);
-    }
+    oss << "  </Layers>\n  <Entities>\n";
+    for (const auto& rec : entities()) writeEntityXml(oss, rec, m_components, 4);
     oss << "  </Entities>\n";
     const std::string eventJson = core::json::dump(events::LevelEventSystem::toJson(m_levelEvents), 0);
-    oss << "  <Events data=\"" << escapeXml(eventJson) << "\" />\n";
-    oss << "</CryLevel>\n";
-
+    oss << "  <Events data=\"" << escapeXml(eventJson) << "\" />\n</CryLevel>\n";
     const std::string xml = oss.str();
     file.write(xml.data(), static_cast<std::streamsize>(xml.size()));
-    return file.good();
+    if (!file.good()) { if (outError) *outError = "Failed to write legacy level: " + filePath; return false; }
+    if (outError) outError->clear();
+    return true;
 }
 
 bool IrrlichtSceneService::loadLevelFromFile(const std::string& filePath, std::string* outError) {
@@ -1491,7 +1777,8 @@ bool IrrlichtSceneService::loadLevelFromFile(const std::string& filePath, std::s
     // Rev. 11 level formats take precedence for their extensions.
     const auto dot = filePath.rfind('.');
     if (dot != std::string::npos) {
-        const auto extension = filePath.substr(dot + 1);
+        auto extension = filePath.substr(dot + 1);
+        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
         if (extension == "elevel" || extension == "elbin") {
             return loadELevelFile(filePath, outError);
         }
@@ -1530,11 +1817,13 @@ bool IrrlichtSceneService::loadLevelFromFile(const std::string& filePath, std::s
             if (child.attrs.contains("timeOfDay")) env.timeOfDay = parseFloat(child.attrs.at("timeOfDay"), 13.5f);
             if (child.attrs.contains("fogStart")) env.fogStart = parseFloat(child.attrs.at("fogStart"), 35.0f);
             if (child.attrs.contains("fogEnd")) env.fogEnd = parseFloat(child.attrs.at("fogEnd"), 140.0f);
+            if (child.attrs.contains("fogDensity")) env.fogDensity = parseFloat(child.attrs.at("fogDensity"), 0.01f);
             if (child.attrs.contains("fogEnabled")) env.fogEnabled = parseBool(child.attrs.at("fogEnabled"), true);
             if (child.attrs.contains("fogR")) env.fogR = parseInt(child.attrs.at("fogR"), 30);
             if (child.attrs.contains("fogG")) env.fogG = parseInt(child.attrs.at("fogG"), 36);
             if (child.attrs.contains("fogB")) env.fogB = parseInt(child.attrs.at("fogB"), 46);
             if (child.attrs.contains("windX")) env.wind.x = parseFloat(child.attrs.at("windX"), 1.5f);
+            if (child.attrs.contains("windY")) env.wind.y = parseFloat(child.attrs.at("windY"), 0.0f);
             if (child.attrs.contains("windZ")) env.wind.z = parseFloat(child.attrs.at("windZ"), 0.5f);
             applyEnvironment(env);
         } else if (child.tag == "Terrain") {
@@ -1687,6 +1976,16 @@ void IrrlichtSceneService::applyLevelComponent(core::EntityId id, const level::L
             if (behavior == nullptr) return;
             behavior->enabled = component.enabled;
             behavior->behaviorTreeName = paramString(component, "behaviorTreeName", behavior->behaviorTreeName);
+            behavior->behaviorTreeJson = paramString(component, "behaviorTreeJson", behavior->behaviorTreeJson);
+            behavior->behaviorBlackboardJson = paramString(component, "behaviorBlackboardJson", behavior->behaviorBlackboardJson);
+            if (!behavior->behaviorTreeJson.empty()) {
+                authoring::behavior::Tree tree; authoring::behavior::Blackboard board; std::string treeError;
+                if (tree.fromJson(behavior->behaviorTreeJson, &treeError) &&
+                    (behavior->behaviorBlackboardJson.empty() || parseBehaviorBlackboard(behavior->behaviorBlackboardJson, board)))
+                    (void)m_ai.setBehaviorTree(id, std::move(tree), std::move(board));
+                else
+                    core::Logger::instance().warn("Saved authored behavior tree could not be restored for entity " + std::to_string(id.value) + ": " + treeError);
+            }
             behavior->moveSpeed = paramFloat(component, "moveSpeed", behavior->moveSpeed);
             behavior->sightRange = paramFloat(component, "sightRange", behavior->sightRange);
             behavior->patrolTarget = paramVec3(component, "patrolTarget", behavior->patrolTarget);
@@ -1707,6 +2006,8 @@ void IrrlichtSceneService::applyLevelComponent(core::EntityId id, const level::L
             instance->prefabGuid = paramString(component, "prefabGuid", instance->prefabGuid);
             instance->instanceGuid = paramString(component, "instanceGuid", instance->instanceGuid);
             instance->localNodeId = paramString(component, "localNodeId", instance->localNodeId);
+            instance->parentNodeId = paramString(component, "parentNodeId", instance->parentNodeId);
+            instance->parentEntity = core::EntityId{static_cast<std::uint64_t>(paramInt(component, "parentEntity", static_cast<std::int64_t>(instance->parentEntity.value)))};
             break;
         }
     }
@@ -1734,7 +2035,9 @@ engine::MaterialParams levelMaterialToParams(const level::LevelMaterial& source)
 bool IrrlichtSceneService::loadELevelFile(const std::string& filePath, std::string* outError) {
     level::LevelDocument document;
     const auto dot = filePath.rfind('.');
-    const bool cooked = dot != std::string::npos && filePath.substr(dot + 1) == "elbin";
+    std::string levelExtension = dot == std::string::npos ? std::string{} : filePath.substr(dot);
+    std::transform(levelExtension.begin(), levelExtension.end(), levelExtension.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    const bool cooked = levelExtension == ".elbin";
     if (cooked) {
         std::ifstream in(core::pathFromUtf8(filePath), std::ios::binary);
         if (!in.is_open()) {
@@ -1748,15 +2051,54 @@ bool IrrlichtSceneService::loadELevelFile(const std::string& filePath, std::stri
         return false;
     }
 
+    // Validate all potentially failing terrain payloads before destroying the
+    // currently open scene. TerrainService without an Irrlicht attachment is a
+    // safe parser/validator and makes the scene load transactional for these fields.
+    if (!document.terrain.heightData.empty() || !document.terrain.paintData.empty()) {
+        TerrainService validationTerrain;
+        if (!document.terrain.heightData.empty() && !validationTerrain.deserializeHeights(document.terrain.heightData)) {
+            if (outError) *outError = "The .elevel terrain height data is malformed or has an invalid sample count.";
+            return false;
+        }
+        if (!document.terrain.paintData.empty() && !validationTerrain.deserializePaintLayers(document.terrain.paintData)) {
+            if (outError) *outError = "The .elevel terrain paint data is malformed or has an invalid sample count.";
+            return false;
+        }
+    }
+
     clearScene();
+    m_levelGuid = document.levelGuid;
     m_levelEvents = document.events;
+    EnvironmentSettings environment;
+    environment.timeOfDay = document.environment.timeOfDay;
+    environment.fogStart = document.environment.fogStart;
+    environment.fogEnd = document.environment.fogEnd;
+    environment.fogDensity = document.environment.fogDensity;
+    environment.fogEnabled = document.environment.fogEnabled;
+    environment.fogR = document.environment.fogR;
+    environment.fogG = document.environment.fogG;
+    environment.fogB = document.environment.fogB;
+    environment.wind = document.environment.wind;
+    applyEnvironment(environment);
+    m_terrain.setVisible(document.terrain.visible);
+    if (!document.terrain.heightData.empty() && !m_terrain.deserializeHeights(document.terrain.heightData)) {
+        if (outError) *outError = "The .elevel terrain height data is malformed or has an invalid sample count.";
+        return false;
+    }
+    if (!document.terrain.paintData.empty() && !m_terrain.deserializePaintLayers(document.terrain.paintData)) {
+        if (outError) *outError = "The .elevel terrain paint data is malformed or has an invalid sample count.";
+        return false;
+    }
     m_scriptComponents.clear();
     m_csspStrideHints.clear();
 
     // Layer definitions come first so entities can reference them.
     for (const auto& layer : document.layers) {
         const auto created = createLayer(layer.name, core::LayerId{layer.id});
-        if (created.isValid()) (void)setLayerVisible(created, layer.visible);
+        if (created.isValid()) {
+            (void)setLayerVisible(created, layer.visible);
+            (void)setLayerFrozen(created, layer.frozen);
+        }
     }
 
     for (const auto& entity : document.entities) {
@@ -1792,9 +2134,14 @@ bool IrrlichtSceneService::loadELevelFile(const std::string& filePath, std::stri
         for (std::uint32_t y = 0; y < tilemap.height; ++y)
             for (std::uint32_t x = 0; x < tilemap.width; ++x) {
                 const auto& cell = tilemap.cells[y * tilemap.width + x];
-                target.setTile(static_cast<int>(x), static_cast<int>(y), cell.tileId, false);
+                TileCell2D decoded;
+                decoded.tileId = cell.tileId;
+                decoded.bitmask = cell.bitmask;
+                decoded.physicsSolid = (cell.flags & 1u) != 0;
+                decoded.oneWayPlatform = (cell.flags & 2u) != 0;
+                decoded.navWalkable = (cell.flags & 4u) == 0;
+                target.setTileCell(static_cast<int>(x), static_cast<int>(y), decoded);
             }
-        target.recomputeBitmasks();
     }
 
     if (!m_defaultLayerId.isValid()) {

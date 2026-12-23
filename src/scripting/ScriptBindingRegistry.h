@@ -3,9 +3,11 @@
 #include "core/Types.h"
 
 #include <cstdint>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <shared_mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -117,9 +119,24 @@ struct ScriptContext final {
     const ScriptBindingRegistry* registry{};
     void* hostUser{nullptr};
     void (*hostEmitEvent)(void* hostUser, const char* eventName, std::uint64_t entityValue){nullptr};
+    /**
+     * Host-side dispatch for .eclass CustomFunctions. The argument span is only
+     * valid for the duration of this call; implementations must copy anything
+     * they need to retain. The callback must not throw across the module boundary.
+     */
+    bool (*hostInvokeFunction)(void* hostUser, core::EntityId self,
+                               const assetfmt::Guid& classGuid, const char* functionName,
+                               const ScriptValue* arguments, std::size_t argumentCount) noexcept{nullptr};
 
     void emitEvent(const char* eventName, std::uint64_t entityValue = 0) const {
-        if (hostEmitEvent != nullptr) hostEmitEvent(hostUser, eventName, entityValue);
+        if (hostEmitEvent != nullptr && eventName != nullptr) hostEmitEvent(hostUser, eventName, entityValue);
+    }
+
+    [[nodiscard]] bool invokeCustomFunction(const assetfmt::Guid& classGuid, const char* functionName,
+                                            std::span<const ScriptValue> arguments) const noexcept {
+        return hostInvokeFunction != nullptr && functionName != nullptr &&
+               hostInvokeFunction(hostUser, self, classGuid, functionName,
+                                  arguments.data(), arguments.size());
     }
 };
 

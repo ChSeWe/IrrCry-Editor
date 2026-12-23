@@ -5,6 +5,7 @@
 #include "core/Json.h"
 #include "graph/GraphModel.h"
 #include "graph/GraphSerializer.h"
+#include "level/ELevel.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -41,7 +42,7 @@ struct AssetTypeOption {
 
 constexpr AssetTypeOption kTypes[] = {
     {"Flow Graph", "flowgraph", ".xml", "Graph", false},
-    {"3D Level", "level", ".crylevel", "Level", false},
+    {"3D Level", "level", ".elevel", "Level", false},
     {"2D Scene", "scene2d", ".tscn", "Level", false},
     {"Material", "material", ".emat", "Material", false},
     {"Material Instance", "materialinstance", ".ematinst", "Material Instance", false},
@@ -427,7 +428,15 @@ void AssetCreationDialog::createAsset() {
         if (id == "flowgraph") {
             content = QString::fromStdString(graph::GraphSerializer::toXml(graph::Graph{}));
         } else if (id == "level") {
-            content = QStringLiteral("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<CryLevel version=\"1\">\n  <Layers></Layers>\n  <Entities></Entities>\n</CryLevel>\n");
+            level::LevelDocument document;
+            document.name = QFileInfo(outputPath).completeBaseName().toUtf8().toStdString();
+            const auto guidText = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+            if (!assetfmt::Guid::parseUuid(guidText, document.levelGuid)) {
+                QMessageBox::critical(this, QStringLiteral("Create Level failed"), QStringLiteral("Could not generate a level GUID."));
+                return;
+            }
+            document.mode = level::LevelMode::Hybrid;
+            content = QString::fromStdString(level::serializeELevel(document));
         } else if (id == "scene2d") {
             content = QStringLiteral("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<GodotTscnScene version=\"4\">\n  <TileMap tiles=\"\" />\n  <Nodes>\n    <Node2D id=\"1\" parentId=\"0\" kind=\"Node2D\" name=\"Root2D\" visible=\"1\" px=\"0\" py=\"0\" rot=\"0\" sx=\"1\" sy=\"1\" z=\"0\" ySort=\"0\" w=\"0\" h=\"0\" cr=\"255\" cg=\"255\" cb=\"255\" ca=\"255\" tex=\"\" spriteFrames=\"\" sortingLayer=\"Default\" orderInLayer=\"0\" sortPoint=\"0\" pivotX=\"0\" pivotY=\"0\" sortingGroup=\"0\" norm=\"\" points=\"\" script=\"\" />\n  </Nodes>\n</GodotTscnScene>\n");
         } else if (id == "material") {

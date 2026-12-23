@@ -1,4 +1,7 @@
 #include "editor/MainWindow.h"
+#if IRRCRY_HAVE_NVIDIA_GL33_SHADER_RUNTIME
+#include "shader_lang/NvidiaShaderRuntime.h"
+#endif
 
 #include <QApplication>
 #include <QDebug>
@@ -73,6 +76,12 @@ void loadEditorStylesheet(QApplication& app) {
 } // namespace
 
 int main(int argc, char* argv[]) {
+#if IRRCRY_HAVE_NVIDIA_GL33_SHADER_RUNTIME
+    // NVIDIA reads these variables while initializing its GL driver. Set them
+    // before QApplication, Irrlicht or any viewport creates an OpenGL context.
+    std::string shaderCacheError;
+    (void)irrcry::shader::nvidia::configureNvidiaShaderDiskCache(&shaderCacheError);
+#endif
     QApplication::setHighDpiScaleFactorRoundingPolicy(
         Qt::HighDpiScaleFactorRoundingPolicy::PassThrough
     );

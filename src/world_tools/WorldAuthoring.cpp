@@ -3,10 +3,58 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <fstream>
+#include <iterator>
+#include <string_view>
+#include <system_error>
+#ifdef _WIN32
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#endif
 #include <map>
 
 namespace irrcry::worldtools {
 namespace {
+void setError(std::string* error, std::string message) { if (error) *error = std::move(message); }
+
+bool nextPgmToken(std::string_view input, std::size_t& offset, std::string_view& token) {
+    while (offset < input.size()) {
+        const unsigned char ch = static_cast<unsigned char>(input[offset]);
+        if (ch == '#') {
+            while (offset < input.size() && input[offset] != '\n' && input[offset] != '\r') ++offset;
+        } else if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\f' || ch == '\v') {
+            ++offset;
+        } else break;
+    }
+    if (offset >= input.size()) return false;
+    const auto begin = offset;
+    while (offset < input.size()) {
+        const unsigned char ch = static_cast<unsigned char>(input[offset]);
+        if (ch == '#' || ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\f' || ch == '\v') break;
+        ++offset;
+    }
+    token = input.substr(begin, offset - begin);
+    return !token.empty();
+}
+
+bool parseUnsigned(std::string_view text, std::uint32_t& value) {
+    if (text.empty()) return false;
+    std::uint64_t parsed = 0;
+    for (char ch : text) {
+        if (ch < '0' || ch > '9') return false;
+        parsed = parsed * 10u + static_cast<unsigned>(ch - '0');
+        if (parsed > std::numeric_limits<std::uint32_t>::max()) return false;
+    }
+    value = static_cast<std::uint32_t>(parsed);
+    return true;
+}
+
+bool isPgmWhitespace(unsigned char ch) noexcept {
+    return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\f' || ch == '\v';
+}
+
 float length(core::Vec3 v) noexcept { return std::sqrt(v.x*v.x + v.y*v.y + v.z*v.z); }
 core::Vec3 normalize(core::Vec3 v) noexcept { const float n=length(v); return n>1.0e-6f ? v*(1.0f/n) : core::Vec3{}; }
 float clamp01(float x) noexcept { return std::clamp(x, 0.0f, 1.0f); }
@@ -34,7 +82,17 @@ core::Vec3 lerp(core::Vec3 a, core::Vec3 b, float t) noexcept { return a*(1.0f-t
 bool HeightField::reset(std::uint32_t width, std::uint32_t height, float initialHeight) {
     if (width < 2 || height < 2 || width > 8192 || height > 8192 || !std::isfinite(initialHeight)) return false;
     const auto count=static_cast<std::size_t>(width)*height;
-    width_=width; height_=height; heights_.assign(count, initialHeight); layers_.assign(count, 0); return true;
+    width_=width; height_=height; heights_.assign(count, initialHeight); layers_.assign(count, 0); holes_.assign(static_cast<std::size_t>(width - 1) * (height - 1), 0); return true;
+}
+bool HeightField::replaceData(std::uint32_t width, std::uint32_t height, std::vector<float> heights,
+                              std::vector<std::uint8_t> layers, std::vector<std::uint8_t> holes) {
+    if(width<2||height<2||width>8192||height>8192)return false;
+    const auto vertexCount=static_cast<std::size_t>(width)*height;
+    const auto holeCount=static_cast<std::size_t>(width-1)*(height-1);
+    if(heights.size()!=vertexCount||layers.size()!=vertexCount||holes.size()!=holeCount)return false;
+    if(std::any_of(heights.begin(),heights.end(),[](float v){return !std::isfinite(v);})||
+       std::any_of(holes.begin(),holes.end(),[](std::uint8_t v){return v>1;}))return false;
+    width_=width;height_=height;heights_=std::move(heights);layers_=std::move(layers);holes_=std::move(holes);return true;
 }
 float HeightField::sample(std::uint32_t x, std::uint32_t z) const noexcept {
     if (x >= width_ || z >= height_) return 0.0f;
@@ -73,6 +131,146 @@ bool HeightField::applyBrush(float cx,float cz,float radius,float strength,float
     return true;
 }
 
+bool HeightField::setHoleCell(std::uint32_t x, std::uint32_t z, bool hole) noexcept {
+    if (x + 1 >= width_ || z + 1 >= height_) return false;
+    const auto index = static_cast<std::size_t>(z) * (width_ - 1) + x;
+    if (index >= holes_.size()) return false;
+    holes_[index] = hole ? 1u : 0u;
+    return true;
+}
+
+bool HeightField::isHoleCell(std::uint32_t x, std::uint32_t z) const noexcept {
+    if (x + 1 >= width_ || z + 1 >= height_) return false;
+    const auto index = static_cast<std::size_t>(z) * (width_ - 1) + x;
+    return index < holes_.size() && holes_[index] != 0;
+}
+
+bool HeightField::applyHoleBrush(float cx, float cz, float radius, bool hole) {
+    if (width_ < 2 || height_ < 2 || !std::isfinite(cx) || !std::isfinite(cz) ||
+        !std::isfinite(radius) || radius <= 0.0f || radius > 16384.0f ||
+        std::abs(cx) > 16384.0f || std::abs(cz) > 16384.0f) return false;
+    const int minX = std::max(0, static_cast<int>(std::floor(cx - radius - 0.5f)));
+    const int maxX = std::min(static_cast<int>(width_) - 2, static_cast<int>(std::ceil(cx + radius - 0.5f)));
+    const int minZ = std::max(0, static_cast<int>(std::floor(cz - radius - 0.5f)));
+    const int maxZ = std::min(static_cast<int>(height_) - 2, static_cast<int>(std::ceil(cz + radius - 0.5f)));
+    if (minX > maxX || minZ > maxZ) return true;
+    for (int z = minZ; z <= maxZ; ++z) for (int x = minX; x <= maxX; ++x) {
+        const float dx = static_cast<float>(x) + 0.5f - cx;
+        const float dz = static_cast<float>(z) + 0.5f - cz;
+        if (dx * dx + dz * dz <= radius * radius)
+            (void)setHoleCell(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z), hole);
+    }
+    return true;
+}
+
+bool HeightField::loadHeightmapPgm(const std::filesystem::path& path, float minimumHeight,
+                                    float maximumHeight, std::string* error) {
+    if (error) error->clear();
+    if (!std::isfinite(minimumHeight) || !std::isfinite(maximumHeight) || maximumHeight <= minimumHeight) {
+        setError(error, "height range must be finite and maximumHeight must exceed minimumHeight"); return false;
+    }
+    std::error_code fileSizeError;
+    const auto fileSize = std::filesystem::file_size(path, fileSizeError);
+    if (fileSizeError || fileSize == 0 || fileSize > 512ull * 1024ull * 1024ull) {
+        setError(error, "PGM heightmap is unreadable, empty or exceeds 512 MiB"); return false;
+    }
+    std::ifstream file(path, std::ios::binary);
+    if (!file) { setError(error, "cannot open PGM heightmap"); return false; }
+    const std::string bytes((std::istreambuf_iterator<char>(file)), {});
+    if (!file.eof() && file.fail()) { setError(error, "cannot read PGM heightmap"); return false; }
+    std::size_t offset = 0;
+    std::string_view magic, widthToken, heightToken, maxToken;
+    if (!nextPgmToken(bytes, offset, magic) || (magic != "P2" && magic != "P5") ||
+        !nextPgmToken(bytes, offset, widthToken) || !nextPgmToken(bytes, offset, heightToken) ||
+        !nextPgmToken(bytes, offset, maxToken)) {
+        setError(error, "invalid PGM header (expected P2 or P5 with width, height and max sample)"); return false;
+    }
+    std::uint32_t width = 0, height = 0, maxSample = 0;
+    if (!parseUnsigned(widthToken, width) || !parseUnsigned(heightToken, height) ||
+        !parseUnsigned(maxToken, maxSample) || width < 2 || height < 2 ||
+        width > 8192 || height > 8192 || maxSample == 0 || maxSample > 65535) {
+        setError(error, "PGM dimensions or maximum sample are outside supported limits"); return false;
+    }
+    const std::size_t sampleCount = static_cast<std::size_t>(width) * height;
+    std::vector<float> decoded;
+    decoded.reserve(sampleCount);
+    if (magic == "P2") {
+        for (std::size_t i = 0; i < sampleCount; ++i) {
+            std::string_view token; std::uint32_t sample = 0;
+            if (!nextPgmToken(bytes, offset, token) || !parseUnsigned(token, sample) || sample > maxSample) {
+                setError(error, "PGM ASCII raster is truncated or contains an out-of-range sample"); return false;
+            }
+            decoded.push_back(minimumHeight + (maximumHeight - minimumHeight) *
+                (static_cast<float>(sample) / static_cast<float>(maxSample)));
+        }
+        std::string_view extra;
+        if (nextPgmToken(bytes, offset, extra)) { setError(error, "PGM ASCII raster contains extra samples"); return false; }
+    } else {
+        // P5 raster starts after exactly one whitespace separator (CRLF is one logical separator).
+        if (offset >= bytes.size() || !isPgmWhitespace(static_cast<unsigned char>(bytes[offset]))) {
+            setError(error, "PGM binary header is missing its raster separator"); return false;
+        }
+        if (bytes[offset] == '\r' && offset + 1 < bytes.size() && bytes[offset + 1] == '\n') offset += 2;
+        else ++offset;
+        const std::size_t bytesPerSample = maxSample < 256 ? 1u : 2u;
+        if (sampleCount > (bytes.size() - offset) / bytesPerSample ||
+            sampleCount * bytesPerSample != bytes.size() - offset) {
+            setError(error, "PGM binary raster has an invalid byte count"); return false;
+        }
+        for (std::size_t i = 0; i < sampleCount; ++i) {
+            std::uint32_t sample = static_cast<unsigned char>(bytes[offset++]);
+            if (bytesPerSample == 2) sample = (sample << 8u) | static_cast<unsigned char>(bytes[offset++]);
+            if (sample > maxSample) { setError(error, "PGM binary raster sample exceeds declared maximum"); return false; }
+            decoded.push_back(minimumHeight + (maximumHeight - minimumHeight) *
+                (static_cast<float>(sample) / static_cast<float>(maxSample)));
+        }
+    }
+    if (!reset(width, height, minimumHeight)) { setError(error, "could not allocate PGM heightmap dimensions"); return false; }
+    heights_ = std::move(decoded);
+    if (error) error->clear();
+    return true;
+}
+
+bool HeightField::saveHeightmapPgm(const std::filesystem::path& path, float minimumHeight,
+                                    float maximumHeight, std::uint16_t maximumSample,
+                                    std::string* error) const {
+    if (error) error->clear();
+    if (width_ < 2 || height_ < 2 || heights_.size() != static_cast<std::size_t>(width_) * height_ ||
+        !std::isfinite(minimumHeight) || !std::isfinite(maximumHeight) || maximumHeight <= minimumHeight ||
+        maximumSample == 0) {
+        setError(error, "heightfield or height range is invalid for PGM export"); return false;
+    }
+    std::error_code ec;
+    if (!path.parent_path().empty()) std::filesystem::create_directories(path.parent_path(), ec);
+    if (ec) { setError(error, "cannot create heightmap export directory: " + ec.message()); return false; }
+    auto temporary = path; temporary += ".tmp";
+    {
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        if (!out) { setError(error, "cannot create temporary PGM heightmap"); return false; }
+        out << "P5\n" << width_ << ' ' << height_ << "\n" << maximumSample << "\n";
+        const float range = maximumHeight - minimumHeight;
+        for (float heightValue : heights_) {
+            if (!std::isfinite(heightValue)) { setError(error, "heightfield contains a non-finite value"); out.close(); std::filesystem::remove(temporary, ec); return false; }
+            const float normalized = std::clamp((heightValue - minimumHeight) / range, 0.0f, 1.0f);
+            const auto sample = static_cast<std::uint32_t>(std::lround(normalized * maximumSample));
+            if (maximumSample < 256) out.put(static_cast<char>(sample));
+            else { out.put(static_cast<char>((sample >> 8u) & 0xffu)); out.put(static_cast<char>(sample & 0xffu)); }
+        }
+        out.flush();
+        if (!out.good()) { setError(error, "failed while writing PGM heightmap"); out.close(); std::filesystem::remove(temporary, ec); return false; }
+    }
+#ifdef _WIN32
+    if (!MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        setError(error, "cannot atomically replace PGM heightmap (Win32 error " + std::to_string(GetLastError()) + ")");
+        std::filesystem::remove(temporary, ec); return false;
+    }
+#else
+    std::filesystem::rename(temporary, path, ec);
+    if (ec) { setError(error, "cannot commit PGM heightmap: " + ec.message()); std::filesystem::remove(temporary, ec); return false; }
+#endif
+    return true;
+}
+
 std::vector<ScatterInstance> scatterFoliage(core::Vec3 c,std::size_t n,const ScatterSettings&s,const ScalarSampler&slope,const ScalarSampler&mask) {
     return scatterProps(c,n,s,slope,mask);
 }
@@ -92,12 +290,12 @@ std::vector<ScatterInstance> scatterProps(core::Vec3 center,std::size_t desired,
         if(slope) { const float v=slope(x,z); if(!std::isfinite(v)||v<s.minimumSlopeDegrees||v>s.maximumSlopeDegrees) continue; }
         if(mask) { const float v=mask(x,z); if(!std::isfinite(v)||v<s.minimumMask) continue; }
         if(s.minimumSpacing>0.0f) {
-            const auto k=key(x,z); bool near=false;
-            for(int oz=-1;oz<=1&&!near;++oz) for(int ox=-1;ox<=1&&!near;++ox) {
-                const auto it=grid.find({k.x+ox,k.z+oz}); if(it==grid.end()) continue;
-                for(auto index:it->second) { const auto p=out[index].position; const float dx=p.x-x,dz=p.z-z; if(dx*dx+dz*dz<s.minimumSpacing*s.minimumSpacing){near=true;break;} }
+            const CellCoord candidateCell = key(x,z); bool tooClose = false;
+            for(int oz=-1;oz<=1&&!tooClose;++oz) for(int ox=-1;ox<=1&&!tooClose;++ox) {
+                const auto it=grid.find(CellCoord{candidateCell.x+ox,candidateCell.z+oz}); if(it==grid.end()) continue;
+                for(auto index:it->second) { const auto p=out[index].position; const float dx=p.x-x,dz=p.z-z; if(dx*dx+dz*dz<s.minimumSpacing*s.minimumSpacing){tooClose=true;break;} }
             }
-            if(near) continue;
+            if(tooClose) continue;
         }
         const float scale=s.minimumScale+(s.maximumScale-s.minimumScale)*random01(rng);
         const std::size_t index=out.size(); out.push_back({{x,center.y,z},random01(rng)*360.0f,scale,nextRandom(rng)%8u});

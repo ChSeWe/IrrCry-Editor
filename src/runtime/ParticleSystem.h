@@ -16,6 +16,10 @@ struct Particle final {
     float lifetimeSec{1.0f};
     float startSize{1.0f};
     float endSize{0.0f};
+    core::Vec3 initialVelocity{};
+    float rotationRadians{0.0f};
+    float angularVelocity{0.0f};
+    bool authoringInitialized{false};
 };
 
 struct ParticleEmitterConfig final {
@@ -40,6 +44,8 @@ public:
     void update(float deltaSec);
     void clear() noexcept;
     [[nodiscard]] const std::vector<Particle>& particles() const noexcept { return m_particles; }
+    /** Mutable access for deterministic editor preview modifiers; do not retain references across update(). */
+    [[nodiscard]] std::vector<Particle>& particlesMutable() noexcept { return m_particles; }
     [[nodiscard]] std::size_t capacity() const noexcept { return m_config.maxParticles; }
     [[nodiscard]] std::size_t aliveCount() const noexcept { return m_particles.size(); }
 

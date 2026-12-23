@@ -140,9 +140,27 @@ struct LevelTileMap final {
  * Git-diff friendly JSON with a stable key order; the cooked .elbin is produced
  * from this document.
  */
+struct LevelEnvironment final {
+    float timeOfDay{13.5f};
+    float fogStart{35.0f};
+    float fogEnd{140.0f};
+    float fogDensity{0.01f};
+    bool fogEnabled{true};
+    int fogR{30}, fogG{36}, fogB{46};
+    core::Vec3 wind{1.5f, 0.0f, 0.5f};
+};
+
+struct LevelTerrain final {
+    bool visible{false};
+    std::string heightData;
+    std::string paintData;
+};
+
 struct LevelDocument final {
     std::string name;
     assetfmt::Guid levelGuid;
+    LevelEnvironment environment;
+    LevelTerrain terrain;
     LevelMode mode{LevelMode::ThreeD};
     std::uint16_t sectorSize{64}; // world partition sector size: 64 or 128 metres
     std::vector<LevelEntity> entities;

@@ -20,6 +20,15 @@ bool validIdentifier(std::string_view name, std::size_t maxLength) noexcept {
     return true;
 }
 
+bool isReservedGeneratedMember(std::string_view name) noexcept {
+    constexpr std::string_view reserved[] = {
+        "on_init", "on_tick", "on_fixed_tick", "on_collision_enter", "on_destroy",
+        "registerClass", "scriptClassEntry", "invokeCustomFunction"
+    };
+    for (const auto candidate : reserved) if (name == candidate) return true;
+    return false;
+}
+
 std::optional<double> parseNumber(const core::json::Value* node) {
     if (node == nullptr || !node->isNumber()) return std::nullopt;
     return node->number();
@@ -115,18 +124,55 @@ bool ScriptBindingRegistry::registerClass(ScriptClassDefinition definition, std:
         if (error) *error = "script class " + definition.name + " has no class GUID";
         return false;
     }
-    for (const auto& field : definition.serializeFields) {
-        if (!isValidFieldName(field.name)) {
-            if (error) *error = "script field name '" + field.name + "' is not a valid identifier";
+    for (std::size_t i = 0; i < definition.serializeFields.size(); ++i) {
+        const auto& field = definition.serializeFields[i];
+        if (!isValidFieldName(field.name) || isReservedGeneratedMember(field.name)) {
+            if (error) *error = "script field name '" + field.name + "' is not a valid generated member identifier";
             return false;
         }
-    }
-    // SerializeField names must be unique inside one class; inherited names are
-    // shadowed by the nearest class, which is valid, so only local duplicates reject.
-    for (std::size_t i = 0; i < definition.serializeFields.size(); ++i) {
+        if (field.defaultValue.type != field.type) {
+            if (error) *error = "script field '" + field.name + "' has a default value type that does not match its declaration";
+            return false;
+        }
         for (std::size_t j = i + 1; j < definition.serializeFields.size(); ++j) {
-            if (definition.serializeFields[i].name == definition.serializeFields[j].name) {
-                if (error) *error = "duplicate SerializeField '" + definition.serializeFields[i].name + "' in class " + definition.name;
+            if (field.name == definition.serializeFields[j].name) {
+                if (error) *error = "duplicate SerializeField '" + field.name + "' in class " + definition.name;
+                return false;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < definition.customFunctions.size(); ++i) {
+        const auto& function = definition.customFunctions[i];
+        if (!isValidFieldName(function.name) || isReservedGeneratedMember(function.name)) {
+            if (error) *error = "custom function name '" + function.name + "' is not a valid generated member identifier";
+            return false;
+        }
+        if (function.parameterTypes.size() > 32) {
+            if (error) *error = "custom function '" + function.name + "' exceeds the 32-parameter limit";
+            return false;
+        }
+        for (const auto& field : definition.serializeFields) {
+            if (field.name == function.name) {
+                if (error) *error = "custom function '" + function.name + "' conflicts with SerializeField";
+                return false;
+            }
+        }
+        for (std::size_t j = i + 1; j < definition.customFunctions.size(); ++j) {
+            if (function.name == definition.customFunctions[j].name) {
+                if (error) *error = "duplicate custom function '" + function.name + "' in class " + definition.name;
+                return false;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < definition.events.size(); ++i) {
+        const auto& event = definition.events[i];
+        if (!isValidFieldName(event.name)) {
+            if (error) *error = "script event name '" + event.name + "' is not a valid identifier";
+            return false;
+        }
+        for (std::size_t j = i + 1; j < definition.events.size(); ++j) {
+            if (event.name == definition.events[j].name) {
+                if (error) *error = "duplicate script event '" + event.name + "' in class " + definition.name;
                 return false;
             }
         }

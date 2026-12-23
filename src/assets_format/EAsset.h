@@ -14,7 +14,21 @@ namespace irrcry::assetfmt {
 enum class AssetType : std::uint32_t {
     Unknown=0, Mesh=1, Texture=2, Material=3, MaterialInstance=4, Shader=5,
     ShaderCache=6, Audio=7, Scene=8, Graph=9, InputActions=10, UILayout=11,
-    Font=12, Animation=13, Prefab=14, RawFile=0x7fffffffu
+    Font=12, Animation=13, Prefab=14,
+    // Extended 2D/3D authoring and cooked asset types. Values are append-only:
+    // existing .easset type IDs remain stable across revisions.
+    SkeletalMesh=15, AnimationLibrary=16, BlendSpace=17,
+    Sprite=18, SpriteAtlas=19, Flipbook=20, TileSet=21, TileMapLayer=22,
+    CanvasTexture2D=23, RenderTexture=24, ShaderInclude=25,
+    ShaderWarmupCollection=26, ShadowMesh=27, Spline=28,
+    NavigationMesh=29, NavigationPolygon=30, PhysicsMaterial2D=31,
+    PhysicsMaterial3D=32, DataAsset=33, DataTable=34, CurveTable=35,
+    InputAction=36, AudioRandomizer=37, AudioInteractive=38,
+    LocalizationTable=39, UITheme=40, UIElement=41,
+    FacialAnimation=42, CinematicSequence=43, VehicleDefinition=44,
+    EquipmentPack=45, ParticleEffect=46, LensFlare=47,
+    EnvironmentPreset=48, TerrainTile=49, VegetationSet=50,
+    RawFile=0x7fffffffu
 };
 enum HeaderFlags : std::uint16_t { Compressed=1u<<0, HasDependencies=1u<<1, Streaming=1u<<2 };
 enum class Compression : std::uint8_t { None=0, LZ4=1, Zstd=2 };

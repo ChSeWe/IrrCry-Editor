@@ -5,6 +5,7 @@
 #include "engine/IrrlichtSceneService.h"
 #include "events/LevelEventRuntime.h"
 #include "project/journal/DeltaPayload.h"
+#include "project/SceneSequence.h"
 #if IRCRY_EDITOR_HAS_DIAGNOSTICS
 #include "diagnostics/CrashReporter.h"
 #include "runtime/Profiler.h"
@@ -15,6 +16,8 @@
 #endif
 
 #include <QByteArray>
+#include <QHash>
+#include <QStringList>
 #include <QMainWindow>
 #include <QString>
 #include <atomic>
@@ -33,6 +36,7 @@ class QDockWidget;
 class QLabel;
 class QTabWidget;
 class QToolBar;
+class QTemporaryFile;
 class QUndoStack;
 class QTimer;
 class QProcess;
@@ -62,6 +66,8 @@ class Scene2DDock;
 class WorldToolsDock;
 class DiagnosticsDock;
 class PrefabEditorDock;
+class SandboxFeatureCatalogDock;
+class AuthoringSuiteDock;
 
 /**
  * @brief Main Sandbox window modeled after CRYENGINE 3.5.8 / 5.7.1 docking layout,
@@ -73,6 +79,11 @@ class MainWindow final : public QMainWindow {
 public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
+
+    /** Returns the one canonical QAction registered for a stable editor tool id. */
+    [[nodiscard]] QAction* toolAction(const QString& id) const;
+    /** Stable ids of all individually exposed editor tools. */
+    [[nodiscard]] QStringList toolActionIds() const;
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -90,6 +101,7 @@ private slots:
     void onSaveLevelClicked();
     void onExportGameClicked();
     void onOpenProjectClicked();
+    void onBuildSceneRequested(const QString& projectRelativePath, int buildIndex);
     void showLatestCrashLog();
 
     void onViewportStatsUpdated(double fps, int physicalWidth, int physicalHeight);
@@ -98,7 +110,19 @@ private slots:
     void onCameraMoved(float x, float y, float z);
     void onConsoleCommandSubmitted(const QString& command);
     void saveWorkspaceLayout();
+    void loadWorkspaceLayout();
+    void renameWorkspaceLayout();
+    void deleteWorkspaceLayout();
     void resetDefaultLayout();
+    void applyEditorSkin(const QString& skinName);
+    void customizeQuickAccessBar();
+    void reloadQuickAccessBar();
+    void customizeKeyboard();
+    void importShortcutProfile();
+    void exportShortcutProfile();
+    void applySavedShortcutProfile();
+    void configureToolboxMacros();
+    void reloadToolboxMacros();
     void showAboutDialog();
     void showPluginManager();
     void showAssetWorkbench();
@@ -116,18 +140,31 @@ private:
     bool appendProjectDelta(project::journal::DeltaRecord record);
     void setupProjectJournal();
     void onProjectOpened(const QString& path);
+    bool loadBuildSceneIndex(std::size_t buildIndex, project::SceneLoadMode mode=project::SceneLoadMode::Replace, std::string* error=nullptr);
     void offerProjectDeltaRecovery();
     void applyRecoveredDeltas(const std::vector<project::journal::DeltaRecord>& records);
     void addEClassToFlowGraph(const QString& filePath);
+    void instantiatePrefabUndoable(const QString& filePath, const core::Vec3& worldOffset);
+    bool copySelectedEntitiesToClipboard(QString* outError = nullptr);
+    void pasteEntitiesFromClipboard(const core::Vec3& worldOffset = {2.0f, 0.0f, 2.0f});
+    void duplicateSelectedEntities(const core::Vec3& worldOffset = {1.5f, 0.0f, 1.5f});
 
     std::shared_ptr<std::atomic_bool> m_alive{std::make_shared<std::atomic_bool>(true)};
     engine::IrrlichtSceneService m_sceneService;
     std::unique_ptr<events::LevelEventRuntime> m_levelEventRuntime;
+    project::SceneSequenceRuntime m_sceneSequence;
+    std::size_t m_activeBuildSceneIndex{0};
     QTimer* m_levelEventTimer{nullptr};
     std::unordered_map<std::string, double> m_eventNumbers;
     std::unordered_map<std::string, bool> m_eventBooleans;
+    std::unordered_map<std::string, std::string> m_eventStrings;
+    std::unordered_map<std::string, core::Vec3> m_eventVectors;
     QUndoStack* m_undoStack{nullptr};
     QProcess* m_exportProcess{nullptr};
+    QTemporaryFile* m_holdSnapshotFile{nullptr};
+    bool m_holdSnapshotIs2D{false};
+    QTemporaryFile* m_entityClipboardFile{nullptr};
+    std::size_t m_entityClipboardEntityCount{0};
     std::function<bool(project::journal::DeltaRecord)> m_projectDeltaSink;
 
     QTabWidget*        m_viewportModeTabs{nullptr};
@@ -157,6 +194,8 @@ private:
     WorldToolsDock* m_worldToolsWidget{nullptr};
     DiagnosticsDock* m_diagnosticsWidget{nullptr};
     PrefabEditorDock* m_prefabEditorWidget{nullptr};
+    SandboxFeatureCatalogDock* m_sandboxFeaturesWidget{nullptr};
+    AuthoringSuiteDock* m_authoringSuiteWidget{nullptr};
 
     QDockWidget* m_createObjectsDock{nullptr};
     QDockWidget* m_outlinerDock{nullptr};
@@ -176,8 +215,13 @@ private:
     QDockWidget* m_worldToolsDock{nullptr};
     QDockWidget* m_diagnosticsDock{nullptr};
     QDockWidget* m_prefabEditorDock{nullptr};
+    QDockWidget* m_sandboxFeaturesDock{nullptr};
+    QDockWidget* m_authoringSuiteDock{nullptr};
 
     QToolBar* m_mainToolBar{nullptr};
+    QToolBar* m_quickAccessToolBar{nullptr};
+    QToolBar* m_macroToolBar{nullptr};
+    QHash<QString, QAction*> m_toolActions;
     PluginManagerWindow* m_pluginManagerWindow{nullptr};
 
     QLabel* m_statusModeLabel{nullptr};

@@ -2,6 +2,10 @@
 
 #include <cassert>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
 #include <iostream>
 
 using namespace irrcry::worldtools;
@@ -14,6 +18,42 @@ int main() {
     assert(terrain.applyBrush(8.0f, 8.0f, 3.0f, 1.0f, 0.25f, TerrainBrush::PaintLayer, 0.0f, 4));
     assert(terrain.layer(8, 8) == 4);
     assert(terrain.applyBrush(8.0f, 8.0f, 4.0f, 1.0f, 0.1f, TerrainBrush::Flatten, 1.0f));
+    assert(terrain.applyHoleBrush(8.0f, 8.0f, 1.0f, true));
+    assert(terrain.isHoleCell(7, 7));
+    assert(!terrain.isHoleCell(0, 0));
+    assert(terrain.setHoleCell(7, 7, false));
+    assert(!terrain.isHoleCell(7, 7));
+
+    const auto temp = std::filesystem::temp_directory_path() / "irrcry-worldtools-heightmap-tests";
+    std::error_code fileError;
+    std::filesystem::remove_all(temp, fileError);
+    std::filesystem::create_directories(temp);
+    const auto pgmPath = temp / "roundtrip.pgm";
+    std::string heightmapError;
+    assert(terrain.saveHeightmapPgm(pgmPath, -10.0f, 10.0f, 65535, &heightmapError));
+    HeightField imported;
+    assert(imported.loadHeightmapPgm(pgmPath, -10.0f, 10.0f, &heightmapError));
+    assert(imported.width() == terrain.width() && imported.height() == terrain.height());
+    assert(std::abs(imported.sample(8, 8) - terrain.sample(8, 8)) < 0.001f);
+    assert(imported.holes().size() == (imported.width() - 1u) * (imported.height() - 1u));
+    assert(!imported.setHoleCell(imported.width(), 0, true));
+    const auto pgm8Path = temp / "roundtrip8.pgm";
+    assert(terrain.saveHeightmapPgm(pgm8Path, -10.0f, 10.0f, 255, &heightmapError));
+    HeightField imported8;
+    assert(imported8.loadHeightmapPgm(pgm8Path, -10.0f, 10.0f, &heightmapError));
+    assert(std::abs(imported8.sample(8, 8) - terrain.sample(8, 8)) < 0.1f);
+
+    const auto asciiPath = temp / "ascii.pgm";
+    { std::ofstream out(asciiPath); out << "P2\n# tiny heightmap\n2 2\n3\n0 1 2 3\n"; }
+    HeightField ascii;
+    assert(ascii.loadHeightmapPgm(asciiPath, 0.0f, 30.0f, &heightmapError));
+    assert(ascii.sample(0, 0) == 0.0f && std::abs(ascii.sample(1, 1) - 30.0f) < 0.001f);
+    const auto badPgm = temp / "bad.pgm";
+    { std::ofstream out(badPgm); out << "P2\n2 2\n3\n0 1 2 9\n"; }
+    const auto stableWidth = ascii.width();
+    assert(!ascii.loadHeightmapPgm(badPgm, 0.0f, 1.0f, &heightmapError));
+    assert(ascii.width() == stableWidth); // invalid import is transactional.
+    std::filesystem::remove_all(temp, fileError);
 
     ScatterSettings settings;
     settings.radius = 30.0f;
@@ -57,6 +97,6 @@ int main() {
     assert(queue.markRectangle({0, 0}, {1, 1}, true) == 4);
     assert(queue.pending() == 4);
 
-    std::cout << "Terrain brushes, deterministic scatter, splines, decals and rebuild invalidation passed\n";
+    std::cout << "Terrain brushes/holes/PGM heightmaps, deterministic scatter, splines, decals and rebuild invalidation passed\n";
     return 0;
 }

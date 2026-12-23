@@ -4,6 +4,7 @@
 #include "engine/IrrlichtSceneService.h"
 
 #include <QWidget>
+#include <QString>
 
 class QCheckBox;
 class QComboBox;
@@ -26,6 +27,7 @@ public:
     explicit PhysicsInspectorPanel(engine::IrrlichtSceneService* sceneService, QWidget* parent = nullptr);
 
     void setSelectedEntity(core::EntityId entityId);
+    bool focusTool(const QString& toolId);
     void refreshFromService();
     void refreshMetrics();
     void syncDebugDrawCheckbox();

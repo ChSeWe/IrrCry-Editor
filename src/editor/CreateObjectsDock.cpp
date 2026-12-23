@@ -2,6 +2,7 @@
 #include "editor/EditorIconCatalog.h"
 #include "engine/IrrlichtSceneService.h"
 
+#include <QAction>
 #include <QGridLayout>
 #include <QLineEdit>
 #include <QToolBox>
@@ -27,28 +28,29 @@ CreateObjectsDock::CreateObjectsDock(QWidget* parent) : QWidget(parent) {
     root->addWidget(toolbox_, 1);
 
     struct Entry {
+        const char* id;
         const char* label;
         const char* icon;
         engine::EntityKind kind;
         const char* category;
     };
     const Entry entries[] = {
-        {"Empty Entity", "ecs_entity", engine::EntityKind::Empty, "Entities"},
-        {"Cube", "irrlicht_3d_cube", engine::EntityKind::Cube, "Entities"},
-        {"Sphere", "meshlet", engine::EntityKind::Sphere, "Entities"},
-        {"Cylinder", "meshlet", engine::EntityKind::Cylinder, "Entities"},
-        {"Plane", "viewport_2d3d", engine::EntityKind::Plane, "Entities"},
-        {"Mesh Asset", "prefab_override", engine::EntityKind::MeshAsset, "Entities"},
-        {"Point Light", "shader_node", engine::EntityKind::PointLight, "Lighting"},
-        {"Water Volume", "terrain_sculpt", engine::EntityKind::WaterVolume, "Volumes"},
-        {"Particle Emitter", "animated_sprite", engine::EntityKind::ParticleEmitter, "Effects"},
-        {"Decal", "decal", engine::EntityKind::Decal, "Effects"}
+        {"empty_entity", "Empty Entity", "object_reference", engine::EntityKind::Empty, "Entities"},
+        {"cube", "Cube", "primitive_cube", engine::EntityKind::Cube, "Entities"},
+        {"sphere", "Sphere", "material_preview", engine::EntityKind::Sphere, "Entities"},
+        {"cylinder", "Cylinder", "primitive_cube", engine::EntityKind::Cylinder, "Entities"},
+        {"plane", "Plane", "wireframe_mesh", engine::EntityKind::Plane, "Entities"},
+        {"mesh_asset", "Mesh Asset", "mesh_cube", engine::EntityKind::MeshAsset, "Entities"},
+        {"point_light", "Point Light", "point_light", engine::EntityKind::PointLight, "Lighting"},
+        {"water_volume", "Water Volume", "collision_volume", engine::EntityKind::WaterVolume, "Volumes"},
+        {"particle_emitter", "Particle Emitter", "particle_emitter", engine::EntityKind::ParticleEmitter, "Effects"},
+        {"decal", "Decal", "decal_stamp", engine::EntityKind::Decal, "Effects"}
     };
 
     struct Category { const char* label; const char* icon; };
     const Category categories[] = {
-        {"Entities", "ecs_entity"}, {"Lighting", "shader_node"},
-        {"Volumes", "terrain_sculpt"}, {"Effects", "animated_sprite"}
+        {"Entities", "primitive_cube"}, {"Lighting", "point_light"},
+        {"Volumes", "collision_volume"}, {"Effects", "particle_emitter"}
     };
 
     for (const auto& category : categories) {
@@ -63,17 +65,25 @@ CreateObjectsDock::CreateObjectsDock(QWidget* parent) : QWidget(parent) {
             if (categoryName != QString::fromLatin1(entry.category)) continue;
             const QString label = QString::fromLatin1(entry.label);
             auto* button = new QToolButton(page);
-            icons::applyIconOnly(button, QString::fromLatin1(entry.icon), label, 38);
-            button->setObjectName(QStringLiteral("CreateObjectIconButton"));
-            button->setProperty("filterText", label.toLower());
-            button->setToolButtonStyle(Qt::ToolButtonIconOnly);
-            button->setAutoRaise(false);
-            button->setFixedSize(58, 58);
-            button->setFocusPolicy(Qt::StrongFocus);
+            auto* action = new QAction(icons::get(QString::fromLatin1(entry.icon)), label, this);
+            action->setObjectName(QStringLiteral("tool.create.%1").arg(QString::fromLatin1(entry.id)));
+            action->setData(static_cast<int>(entry.kind));
+            action->setToolTip(QStringLiteral("Create %1").arg(label));
             const int kind = static_cast<int>(entry.kind);
-            connect(button, &QToolButton::clicked, this, [this, kind]() {
+            connect(action, &QAction::triggered, this, [this, kind]() {
                 emit createEntityRequested(kind);
             });
+            addAction(action);
+            button->setDefaultAction(action);
+            button->setObjectName(QStringLiteral("CreateObjectButton_%1").arg(QString::fromLatin1(entry.id)));
+            button->setProperty("filterText", label.toLower());
+            button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+            button->setIconSize(QSize(30, 30));
+            button->setAutoRaise(false);
+            button->setFixedSize(72, 66);
+            button->setToolTip(QStringLiteral("Create %1 in the active layer").arg(label));
+            button->setAccessibleName(label);
+            button->setFocusPolicy(Qt::StrongFocus);
             grid->addWidget(button, row, column, Qt::AlignCenter);
             if (++column == 3) { column = 0; ++row; }
         }

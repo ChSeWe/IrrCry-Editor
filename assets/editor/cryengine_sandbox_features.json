@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "catalogId": "irrcry.cryengine_sandbox_compatibility",
+  "sourceDocument": "Eingefügter Text(2).txt",
+  "title": "Verified Implemented CRYENGINE-Inspired Editor Features",
+  "statusLegend": {
+    "implemented": "Im vorliegenden Quellstand konkret implementiert und nachweisbar",
+    "partial": "Grundfunktion oder angrenzendes Modul vorhanden; Teilanforderungen fehlen",
+    "missing": "Keine belastbare Implementierung im vorliegenden Quellstand gefunden",
+    "adapter_required": "Optionale Middleware-/SDK-Anbindung erforderlich",
+    "legacy_partial": "Legacy-Funktion ist nur teilweise oder nicht als vollständiger Legacy-Workflow umgesetzt"
+  },
+  "groups": [
+    {
+      "id": "architecture",
+      "title": "Architecture & Distribution",
+      "hardwareProfile": "All profiles",
+      "summary": "Build topology from the supplied plan. Status is based on the checked-out source, not on the plan alone.",
+      "features": [
+        {
+          "id": "architecture.cmake_ninja_build_orchestration",
+          "label": "CMake + Ninja build orchestration",
+          "status": "implemented",
+          "targetAction": "",
+          "details": "CMake + Ninja build orchestration"
+        },
+        {
+          "id": "architecture.sse2_mandatory_baseline",
+          "label": "SSE2 mandatory baseline",
+          "status": "implemented",
+          "targetAction": "",
+          "details": "SSE2 mandatory baseline"
+        },
+        {
+          "id": "architecture.no_avx2_distribution_requirement",
+          "label": "No AVX2 distribution requirement",
+          "status": "implemented",
+          "targetAction": "",
+          "details": "No AVX2 distribution requirement"
+        }
+      ],
+      "plannedCMakeOption": "ENABLE_EDITOR",
+      "buildGate": "IRRCRY_BUILD_EDITOR"
+    },
+    {
+      "id": "assets",
+      "title": "Assets, Materials, Particles & DCC Tools",
+      "hardwareProfile": "Capability-tiered",
+      "summary": "Asset authoring and DCC adapters. Proprietary Substance SDK remains optional.",
+      "features": [
+        {
+          "id": "assets.soft_asset_references_and_guid_redirects",
+          "label": "Soft Asset References, GUID Redirects and Legacy Path Redirects",
+          "status": "implemented",
+          "targetAction": "",
+          "details": "Serializable GUID-first references with project-relative fallback paths; transitive GUID/path redirects are cycle-checked, persisted atomically and consumable by the runtime AssetManager."
+        }
+      ],
+      "plannedCMakeOption": "ENABLE_ASSET_TOOLS",
+      "buildGate": "IRRCRY_BUILD_EDITOR"
+    },
+    {
+      "id": "validation",
+      "title": "Build, Export & Performance Validation",
+      "hardwareProfile": "All profiles; physical GPU tests required",
+      "summary": "Only real target hardware runs can certify GPU performance budgets.",
+      "features": [
+        {
+          "id": "validation.project_reference_audit_cli",
+          "label": "Project reference audit CLI",
+          "status": "implemented",
+          "targetAction": "",
+          "details": "Read-only .eproj preflight: schema parsing, start-scene/input-map/material/asset reference checks, path traversal protection and asset GUID registry validation. Automated smoke tests cover valid projects, traversal attempts and missing references."
+        },
+        {
+          "id": "validation.shader_include_preprocessor",
+          "label": "Shader Include Preprocessor with Root, Cycle, Depth and Size Guards",
+          "status": "implemented",
+          "targetAction": "",
+          "details": "Expands relative .eshaderinc includes in material compilation and game export; enforces canonical root confinement, detects include cycles, supports #pragma once and bounds include depth/source size."
+        }
+      ],
+      "plannedCMakeOption": "ENABLE_GAME_EXPORTER",
+      "buildGate": "IRRCRY_ENABLE_GAME_EXPORTER"
+    }
+  ],
+  "counts": {
+    "groups": 3,
+    "features": 6,
+    "byStatus": {
+      "implemented": 6
+    }
+  },
+  "coverageCaveat": "Only entries independently assessed as IMPLEMENTED against the current audit acceptance criteria are selectable. Previous candidate entries with incomplete GUI/runtime integration or blocked platform verification are omitted from this selectable list, not deleted from requirements; all 56 supplied feature requirements remain in ENGINE_SPECIFICATION.txt and the traceability matrix. Partial, missing, legacy-partial and external-adapter-only requirements stay documented in the canonical specification and traceability matrix, but are not selectable here."
+}

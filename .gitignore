@@ -30,3 +30,13 @@
 *.exe
 *.out
 *.app
+
+.vs
+build
+third_party/box2d
+third_party/scaleform-gfx
+third_party/lz4
+third_party/lua
+third_party/zstd
+third_party/irrlicht-1.8.5
+third_party/jolt-physics

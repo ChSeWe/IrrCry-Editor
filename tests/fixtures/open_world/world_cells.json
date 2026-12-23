@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "cellSize": 128.0,
+  "loadRadius": 512.0,
+  "unloadRadius": 640.0,
+  "lod0Distance": 80.0,
+  "lod1Distance": 220.0,
+  "lod2Distance": 480.0,
+  "hysteresis": 16.0,
+  "cacheLifetimeFrames": 90,
+  "maxCachedCells": 32,
+  "evaluationBudgetPerFrame": 128,
+  "cells": [
+    {
+      "x": 0,
+      "z": 0,
+      "center": [0, 0, 0],
+      "boundsRadius": 8,
+      "lods": [
+        {"lod": 0, "asset": "terrain/lod0.easset", "estimatedBytes": 2048, "collision": true},
+        {"lod": 3, "asset": "terrain/lod3.easset", "estimatedBytes": 128}
+      ],
+      "hlodProxy": "terrain/proxy.easset",
+      "billboardAtlas": "terrain/atlas.easset"
+    },
+    {
+      "x": 1,
+      "z": 0,
+      "center": [128, 0, 0],
+      "boundsRadius": 8,
+      "lods": [
+        {"lod": 0, "asset": "terrain/neighbor_lod0.easset", "estimatedBytes": 2048, "collision": true},
+        {"lod": 3, "asset": "terrain/neighbor_lod3.easset", "estimatedBytes": 128}
+      ],
+      "hlodProxy": "terrain/neighbor_proxy.easset",
+      "billboardAtlas": "terrain/neighbor_atlas.easset"
+    }
+  ],
+  "navTiles": [
+    {"x": 0, "z": 0, "asset": "nav/tile_0_0.easset", "estimatedBytes": 512},
+    {"x": 1, "z": 0, "asset": "nav/tile_1_0.easset", "estimatedBytes": 512}
+  ]
+}

@@ -1,6 +1,9 @@
 #include "project/journal/DeltaPayload.h"
 #include "core/Json.h"
 #include <cmath>
+#include <charconv>
+#include <set>
+#include <stdexcept>
 
 namespace irrcry::project::journal {
 namespace {
@@ -54,8 +57,16 @@ std::optional<core::Transform> transformFromObject(const Value* value) {
     return out;
 }
 std::optional<std::uint64_t> asUint64(const Value* value) {
-    if(!value||!value->isNumber()||value->number()<0||value->number()>1.0e18||std::floor(value->number())!=value->number())
-        return std::nullopt;
+    if (!value) return std::nullopt;
+    if (value->isString()) {
+        std::uint64_t parsed{};
+        const auto& text = value->string();
+        const auto result = std::from_chars(text.data(), text.data() + text.size(), parsed);
+        if (result.ec != std::errc{} || result.ptr != text.data() + text.size()) return std::nullopt;
+        return parsed;
+    }
+    if (!value->isNumber() || value->number() < 0 || value->number() > 9007199254740991.0 ||
+        std::floor(value->number()) != value->number()) return std::nullopt;
     return static_cast<std::uint64_t>(value->number());
 }
 } // namespace
@@ -98,7 +109,7 @@ std::optional<bool> parseEntityVisible(const std::vector<std::byte>& payload) {
 
 std::vector<std::byte> serializeLayerChange(std::uint64_t layerId) {
     Value root(Value::Object{});
-    root["layerId"]=Value(static_cast<double>(layerId));
+    root["layerId"]=Value(std::to_string(layerId));
     return toBytes(core::json::dump(root));
 }
 std::optional<std::uint64_t> parseLayerChange(const std::vector<std::byte>& payload) {
@@ -155,11 +166,11 @@ std::optional<JournalMaterial> objectToMaterial(const Value* node) {
 
 std::vector<std::byte> serializeEntitySnapshot(const EntitySnapshot& snapshot) {
     Value root(Value::Object{});
-    root["entityId"]=Value(static_cast<double>(snapshot.entityId));
+    root["entityId"]=Value(std::to_string(snapshot.entityId));
     root["kind"]=Value(static_cast<double>(snapshot.kind));
     root["name"]=Value(snapshot.name);
-    root["layerId"]=Value(static_cast<double>(snapshot.layerId));
-    root["parentId"]=Value(static_cast<double>(snapshot.parentId));
+    root["layerId"]=Value(std::to_string(snapshot.layerId));
+    root["parentId"]=Value(std::to_string(snapshot.parentId));
     root["visible"]=Value(snapshot.visible);
     root["assetPath"]=Value(snapshot.assetPath);
     root["groupName"]=Value(snapshot.groupName);
@@ -191,6 +202,72 @@ std::optional<EntitySnapshot> parseEntitySnapshot(const std::vector<std::byte>& 
     if(!transform)return std::nullopt;
     out.transform=*transform;
     return out;
+}
+
+
+std::vector<std::byte> serializePrefabBatch(PrefabBatchOperation operation,
+                                             const std::vector<EntitySnapshot>& entities,
+                                             std::string* error) {
+    try {
+        if (entities.empty() || entities.size() > 100'000)
+            throw std::runtime_error("prefab batch must contain 1–100000 entities");
+        if (operation != PrefabBatchOperation::Create && operation != PrefabBatchOperation::Delete)
+            throw std::runtime_error("prefab batch operation is invalid");
+        std::set<std::uint64_t> ids;
+        Value root(Value::Object{});
+        root["schemaVersion"] = 1;
+        root["operation"] = operation == PrefabBatchOperation::Create ? "create" : "delete";
+        Value::Array records;
+        records.reserve(entities.size());
+        for (const auto& entity : entities) {
+            if (entity.entityId == 0 || !ids.insert(entity.entityId).second)
+                throw std::runtime_error("prefab batch contains a zero or duplicate entity id");
+            const auto payload = serializeEntitySnapshot(entity);
+            const std::string text(reinterpret_cast<const char*>(payload.data()), payload.size());
+            records.push_back(core::json::Parser(text).parse());
+        }
+        root["entities"] = Value(std::move(records));
+        return toBytes(core::json::dump(root));
+    } catch (const std::exception& exception) {
+        if (error) *error = exception.what();
+        return {};
+    }
+}
+
+std::optional<PrefabBatchDelta> parsePrefabBatch(const std::vector<std::byte>& payload,
+                                                  std::string* error) {
+    try {
+        const std::string text(reinterpret_cast<const char*>(payload.data()), payload.size());
+        const auto root = core::json::Parser(text).parse();
+        std::uint32_t schema{};
+        std::string operation;
+        if (!root.isObject() || !core::json::asUInt(root.get("schemaVersion"), schema) || schema != 1 ||
+            !core::json::asString(root.get("operation"), operation))
+            throw std::runtime_error("prefab batch header is invalid");
+        PrefabBatchDelta result;
+        if (operation == "create") result.operation = PrefabBatchOperation::Create;
+        else if (operation == "delete") result.operation = PrefabBatchOperation::Delete;
+        else throw std::runtime_error("prefab batch operation is unsupported");
+        const auto* entities = root.get("entities");
+        if (!entities || !entities->isArray() || entities->array().empty() || entities->array().size() > 100'000)
+            throw std::runtime_error("prefab batch entity array is invalid");
+        std::set<std::uint64_t> ids;
+        result.entities.reserve(entities->array().size());
+        for (const auto& value : entities->array()) {
+            const auto entryText = core::json::dump(value);
+            std::vector<std::byte> entry(entryText.size());
+            for (std::size_t i = 0; i < entryText.size(); ++i)
+                entry[i] = static_cast<std::byte>(static_cast<unsigned char>(entryText[i]));
+            auto entity = parseEntitySnapshot(entry);
+            if (!entity || entity->entityId == 0 || !ids.insert(entity->entityId).second)
+                throw std::runtime_error("prefab batch contains an invalid or duplicate entity snapshot");
+            result.entities.push_back(std::move(*entity));
+        }
+        return result;
+    } catch (const std::exception& exception) {
+        if (error) *error = exception.what();
+        return std::nullopt;
+    }
 }
 
 std::vector<std::byte> serializeMaterialChange(const JournalMaterial& material) {
@@ -254,6 +331,23 @@ DeltaRecord makeEntityDeleteRecord(std::uint64_t entityId) {
     DeltaRecord record;
     record.entityId=entityId;
     record.kind=DeltaKind::DeleteEntity;
+    return record;
+}
+DeltaRecord makePrefabBatchRecord(PrefabBatchOperation operation, const std::vector<EntitySnapshot>& entities) {
+    DeltaRecord record;
+    record.entityId = 0;
+    record.kind = DeltaKind::PrefabBatch;
+    record.key = "prefab.batch.v1";
+    record.payload = serializePrefabBatch(operation, entities);
+    return record;
+}
+
+DeltaRecord makeEntityBatchRecord(PrefabBatchOperation operation, const std::vector<EntitySnapshot>& entities) {
+    DeltaRecord record;
+    record.entityId = 0;
+    record.kind = DeltaKind::PrefabBatch;
+    record.key = "entity.batch.v1";
+    record.payload = serializePrefabBatch(operation, entities);
     return record;
 }
 

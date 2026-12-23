@@ -87,6 +87,11 @@ void TileMap2D::setTile(int cx, int cy, int tileId, bool autoTileTerrain) {
     }
 }
 
+void TileMap2D::setTileCell(int cx, int cy, const TileCell2D& cell) {
+    if (!isCellInBounds(cx, cy)) return;
+    m_cells[static_cast<std::size_t>(cy * m_cols + cx)] = cell;
+}
+
 TileCell2D TileMap2D::getTile(int cx, int cy) const {
     if (!isCellInBounds(cx, cy)) return {};
     return m_cells[static_cast<std::size_t>(cy * m_cols + cx)];

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 
 namespace irrcry::engine {
@@ -301,7 +302,7 @@ void TerrainService::rebuildMesh() {
 
 std::string TerrainService::serializeHeights() const {
     std::ostringstream oss;
-    oss << std::setprecision(4);
+    oss << std::setprecision(std::numeric_limits<float>::max_digits10);
     for (std::size_t i = 0; i < m_heights.size(); ++i) {
         if (i > 0) oss << ',';
         oss << m_heights[i];
@@ -313,26 +314,56 @@ bool TerrainService::deserializeHeights(const std::string& data) {
     if (data.empty()) return false;
     std::vector<float> parsed;
     parsed.reserve(static_cast<std::size_t>(kGridSize * kGridSize));
-
     std::size_t start = 0;
     while (start < data.size()) {
         const std::size_t comma = data.find(',', start);
-        const std::string tok = (comma == std::string::npos) ? data.substr(start) : data.substr(start, comma - start);
-        if (!tok.empty()) {
-            try {
-                parsed.push_back(std::stof(tok));
-            } catch (...) {
-                parsed.push_back(0.0f);
-            }
-        }
+        const std::string token = comma == std::string::npos ? data.substr(start) : data.substr(start, comma - start);
+        if (token.empty()) return false;
+        try {
+            std::size_t consumed = 0;
+            const float value = std::stof(token, &consumed);
+            if (consumed != token.size() || !std::isfinite(value)) return false;
+            parsed.push_back(value);
+        } catch (...) { return false; }
         if (comma == std::string::npos) break;
         start = comma + 1;
     }
-
-    if (parsed.size() != static_cast<std::size_t>(kGridSize * kGridSize)) {
-        return false;
-    }
+    if (parsed.size() != static_cast<std::size_t>(kGridSize * kGridSize)) return false;
     m_heights = std::move(parsed);
+    rebuildMesh();
+    return true;
+}
+
+std::string TerrainService::serializePaintLayers() const {
+    std::ostringstream stream;
+    stream << std::setprecision(std::numeric_limits<float>::max_digits10);
+    for (std::size_t i = 0; i < m_paintLayer.size(); ++i) {
+        if (i) stream << ',';
+        stream << m_paintLayer[i];
+    }
+    return stream.str();
+}
+
+bool TerrainService::deserializePaintLayers(const std::string& data) {
+    if (data.empty()) return false;
+    std::vector<float> parsed;
+    parsed.reserve(static_cast<std::size_t>(kGridSize * kGridSize));
+    std::size_t start = 0;
+    while (start < data.size()) {
+        const std::size_t comma = data.find(',', start);
+        const std::string token = comma == std::string::npos ? data.substr(start) : data.substr(start, comma - start);
+        if (token.empty()) return false;
+        try {
+            std::size_t consumed = 0;
+            const float value = std::stof(token, &consumed);
+            if (consumed != token.size() || !std::isfinite(value) || value < -1.0f || value > 1.0f) return false;
+            parsed.push_back(value);
+        } catch (...) { return false; }
+        if (comma == std::string::npos) break;
+        start = comma + 1;
+    }
+    if (parsed.size() != static_cast<std::size_t>(kGridSize * kGridSize)) return false;
+    m_paintLayer = std::move(parsed);
     rebuildMesh();
     return true;
 }

@@ -18,7 +18,8 @@ namespace {
 std::filesystem::path pathFromUtf8(std::string_view value) {
     std::u8string encoded;
     encoded.reserve(value.size());
-    for (const unsigned char byte : value) encoded.push_back(static_cast<char8_t>(byte));
+    for (const char rawByte : value)
+        encoded.push_back(static_cast<char8_t>(static_cast<unsigned char>(rawByte)));
     return std::filesystem::path(encoded);
 }
 
@@ -61,7 +62,7 @@ core::PortDataType parsePortDataType(const std::string& s) {
     if (s == "Float")    return core::PortDataType::Float;
     if (s == "Vec3")     return core::PortDataType::Vec3;
     if (s == "String")   return core::PortDataType::String;
-    if (s == "EntityId") return core::PortDataType::EntityId;
+    if (s == "EntityId") return core::PortDataType::EntityReference;
     if (s == "Geometry") return core::PortDataType::Geometry;
     if (s == "Vec2") return core::PortDataType::Vec2;
     if (s == "Vec4") return core::PortDataType::Vec4;
@@ -773,7 +774,7 @@ std::size_t GraphSerializer::applyEntitySubstitutions(
 
     // Update tokens of type EntityId
     for (const auto& tok : graph.tokens()) {
-        if (tok.dataType == core::PortDataType::EntityId) {
+        if (tok.dataType == core::PortDataType::EntityReference) {
             const core::EntityId cur = tok.initialValue.asEntityId();
             if (auto it = remap.find(cur); it != remap.end()) {
                 graph.setTokenInitialValue(tok.id, PortValue::makeEntityId(it->second));
@@ -793,7 +794,7 @@ std::size_t GraphSerializer::applyEntitySubstitutions(
             ++replacedCount;
         }
         for (auto& port : node->inputs) {
-            if (port.dataType == core::PortDataType::EntityId) {
+            if (port.dataType == core::PortDataType::EntityReference) {
                 const core::EntityId cur = port.defaultValue.asEntityId();
                 if (auto it = remap.find(cur); it != remap.end()) {
                     port.defaultValue = PortValue::makeEntityId(it->second);
@@ -802,7 +803,7 @@ std::size_t GraphSerializer::applyEntitySubstitutions(
             }
         }
         for (auto& port : node->outputs) {
-            if (port.dataType == core::PortDataType::EntityId) {
+            if (port.dataType == core::PortDataType::EntityReference) {
                 const core::EntityId cur = port.defaultValue.asEntityId();
                 if (auto it = remap.find(cur); it != remap.end()) {
                     port.defaultValue = PortValue::makeEntityId(it->second);

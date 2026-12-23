@@ -51,6 +51,7 @@ ScriptEditorDock::ScriptEditorDock(engine::IrrlichtSceneService* sceneService, Q
     layout->addLayout(topBar);
 
     m_editor = new QPlainTextEdit(this);
+    m_editor->setObjectName(QStringLiteral("script.node2dEditor"));
     QFont mono(QStringLiteral("Cascadia Mono"), 9);
     mono.setStyleHint(QFont::Monospace);
     m_editor->setFont(mono);
@@ -70,6 +71,7 @@ ScriptEditorDock::ScriptEditorDock(engine::IrrlichtSceneService* sceneService, Q
 void ScriptEditorDock::buildScriptClassTab(QVBoxLayout* rootLayout) {
     if (rootLayout == nullptr) return;
     auto* group = new QGroupBox(QStringLiteral("Script Class (.eclass) — Rev. 11"), this);
+    group->setObjectName(QStringLiteral("script.eclass"));
     auto* column = new QVBoxLayout(group);
 
     auto* row = new QHBoxLayout();
@@ -106,6 +108,16 @@ void ScriptEditorDock::buildScriptClassTab(QVBoxLayout* rootLayout) {
     column->addWidget(m_classStatus);
 
     rootLayout->addWidget(group, 2);
+}
+
+bool ScriptEditorDock::focusTool(const QString& toolId) {
+    if (toolId.isEmpty()) return false;
+    if (auto* target = findChild<QWidget*>(toolId)) {
+        target->setFocusPolicy(Qt::StrongFocus);
+        target->setFocus(Qt::OtherFocusReason);
+        return true;
+    }
+    return false;
 }
 
 void ScriptEditorDock::setSelectedNode2D(core::Node2DId id) {

@@ -3,6 +3,7 @@
 #include "core/ComponentSystem.h"
 #include "core/SceneBridge.h"
 #include "core/Types.h"
+#include "authoring/AIWorkflows.h"
 
 #include <string>
 #include <unordered_map>
@@ -31,6 +32,9 @@ public:
     AIService();
 
     void reset();
+    /** Installs an authored behavior tree and initial typed blackboard for an entity. */
+    bool setBehaviorTree(core::EntityId entityId, authoring::behavior::Tree tree, authoring::behavior::Blackboard blackboard = {});
+    void clearBehaviorTree(core::EntityId entityId);
     void rebuildNavMesh(const std::vector<AABB2D>& staticObstacles);
 
     [[nodiscard]] std::vector<core::Vec3> findPath(const core::Vec3& start, const core::Vec3& goal) const;
@@ -60,6 +64,8 @@ private:
 
     std::vector<bool> m_walkable;
     std::unordered_map<core::EntityId, AgentRuntime> m_agents;
+    std::unordered_map<core::EntityId, authoring::behavior::Tree> m_authoredTrees;
+    std::unordered_map<core::EntityId, authoring::behavior::Blackboard> m_authoredBlackboards;
 };
 
 } // namespace irrcry::engine

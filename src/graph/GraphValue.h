@@ -49,7 +49,7 @@ struct PortValue {
     [[nodiscard]] static PortValue makeQuaternion(const core::Quat& v) { return {core::PortDataType::Quaternion, v}; }
     [[nodiscard]] static PortValue makeGeometry(GeometryPtr v) { return {core::PortDataType::Geometry, std::move(v)}; }
     [[nodiscard]] static PortValue makeString(std::string v) { return {core::PortDataType::String, std::move(v)}; }
-    [[nodiscard]] static PortValue makeEntityId(core::EntityId v) { return {core::PortDataType::EntityId, v}; }
+    [[nodiscard]] static PortValue makeEntityId(core::EntityId v) { return {core::PortDataType::EntityReference, v}; }
 
     [[nodiscard]] bool asBool() const;
     [[nodiscard]] std::int64_t asInt() const;

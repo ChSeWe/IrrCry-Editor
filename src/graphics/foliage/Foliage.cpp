@@ -146,7 +146,7 @@ void FoliageManager::buildBatches(streaming::Vec3 camera, std::vector<FoliageBat
             }
         } else if (!cell.billboardAtlas.empty() && cell.billboardCount != 0) {
             const auto densityCount = static_cast<std::size_t>(std::ceil(
-                static_cast<double>(cell.billboardCount) * policy_.densityFar * distanceDensity));
+                static_cast<double>(cell.billboardCount) * static_cast<double>(policy_.densityFar) * static_cast<double>(distanceDensity)));
             if (densityCount != 0) {
                 output.push_back({FoliageRepresentation::CrossImposter, cell.billboardAtlas, coord,
                     densityCount, cell.center, cell.stableSeed, cell.patchExtent,

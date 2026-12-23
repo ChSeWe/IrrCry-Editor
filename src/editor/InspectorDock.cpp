@@ -1,4 +1,5 @@
 #include "editor/InspectorDock.h"
+#include "editor/EditorIconCatalog.h"
 #include "editor/UndoCommands.h"
 
 #include <QCheckBox>
@@ -15,6 +16,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSize>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -125,12 +127,13 @@ void InspectorDock::buildPropertiesTab() {
     propsLayout->addWidget(transformBox);
 
     m_deleteButton = new QPushButton(QStringLiteral("Delete Entity"), m_propsContent);
+    icons::applyButtonIcon(m_deleteButton, QStringLiteral("delete"), QStringLiteral("Delete selected entity"), 16);
     connect(m_deleteButton, &QPushButton::clicked, this, &InspectorDock::onDeleteClicked);
     propsLayout->addWidget(m_deleteButton);
 
     pageLayout->addWidget(m_propsContent);
     pageLayout->addStretch(1);
-    m_tabs->addTab(page, QStringLiteral("Properties"));
+    m_tabs->addTab(page, icons::get(QStringLiteral("object_reference")), QStringLiteral("Properties"));
 }
 
 void InspectorDock::buildComponentsTab() {
@@ -151,6 +154,8 @@ void InspectorDock::buildComponentsTab() {
 
     m_addCompBtn = new QPushButton(QStringLiteral("+ Add"), page);
     m_remCompBtn = new QPushButton(QStringLiteral("Remove"), page);
+    icons::applyButtonIcon(m_addCompBtn, QStringLiteral("add"), QStringLiteral("Add component"), 16);
+    icons::applyButtonIcon(m_remCompBtn, QStringLiteral("delete"), QStringLiteral("Remove component"), 16);
     connect(m_addCompBtn, &QPushButton::clicked, this, &InspectorDock::onAddComponentClicked);
     connect(m_remCompBtn, &QPushButton::clicked, this, &InspectorDock::onRemoveComponentClicked);
     addRow->addWidget(m_addCompCombo, 1);
@@ -210,7 +215,7 @@ void InspectorDock::buildComponentsTab() {
     layout->addWidget(paramBox);
     layout->addStretch(1);
     scroll->setWidget(page);
-    m_tabs->addTab(scroll, QStringLiteral("Components"));
+    m_tabs->addTab(scroll, icons::get(QStringLiteral("plugin_puzzle")), QStringLiteral("Components"));
 }
 
 void InspectorDock::buildMaterialTab() {
@@ -281,7 +286,8 @@ void InspectorDock::buildMaterialTab() {
     m_matTextureEdit = new QLineEdit(matBox);
     m_matTextureEdit->setPlaceholderText(QStringLiteral("Diffuse texture path..."));
     connect(m_matTextureEdit, &QLineEdit::editingFinished, this, &InspectorDock::onMaterialParamChanged);
-    auto* browseBtn = new QPushButton(QStringLiteral("..."), matBox);
+    auto* browseBtn = new QPushButton(QStringLiteral("Browse"), matBox);
+    icons::applyButtonIcon(browseBtn, QStringLiteral("open_folder"), QStringLiteral("Browse for diffuse texture"), 16);
     connect(browseBtn, &QPushButton::clicked, this, &InspectorDock::onBrowseTextureClicked);
     texRow->addWidget(m_matTextureEdit, 1);
     texRow->addWidget(browseBtn);
@@ -300,7 +306,7 @@ void InspectorDock::buildMaterialTab() {
     layout->addWidget(matBox);
     layout->addStretch(1);
     scroll->setWidget(page);
-    m_tabs->addTab(scroll, QStringLiteral("Material"));
+    m_tabs->addTab(scroll, icons::get(QStringLiteral("material_asset")), QStringLiteral("Material"));
 }
 
 void InspectorDock::buildObjectsTab() {
@@ -317,6 +323,19 @@ void InspectorDock::buildObjectsTab() {
 
     auto addCreateBtn = [&](const QString& label, engine::EntityKind kind, QVBoxLayout* targetLayout) {
         auto* btn = new QPushButton(label, page);
+        QString iconId = QStringLiteral("primitive_cube");
+        switch (kind) {
+        case engine::EntityKind::Sphere: iconId = QStringLiteral("material_preview"); break;
+        case engine::EntityKind::Cylinder: iconId = QStringLiteral("wireframe_mesh"); break;
+        case engine::EntityKind::Plane: iconId = QStringLiteral("layout_grid"); break;
+        case engine::EntityKind::WaterVolume: iconId = QStringLiteral("terrain"); break;
+        case engine::EntityKind::ParticleEmitter: iconId = QStringLiteral("particle_emitter"); break;
+        case engine::EntityKind::Decal: iconId = QStringLiteral("decal_stamp"); break;
+        case engine::EntityKind::PointLight: iconId = QStringLiteral("point_light"); break;
+        case engine::EntityKind::Empty: iconId = QStringLiteral("object_reference"); break;
+        default: break;
+        }
+        icons::applyButtonIcon(btn, iconId, label, 16);
         connect(btn, &QPushButton::clicked, this, [this, kind]() {
             spawnPrimitive(kind);
         });
@@ -341,7 +360,7 @@ void InspectorDock::buildObjectsTab() {
 
     layout->addStretch(1);
     scroll->setWidget(page);
-    m_tabs->addTab(scroll, QStringLiteral("Objects"));
+    m_tabs->addTab(scroll, icons::get(QStringLiteral("primitive_cube")), QStringLiteral("Objects"));
 }
 
 void InspectorDock::buildLayersTab() {
@@ -368,7 +387,8 @@ void InspectorDock::buildLayersTab() {
     hint->setObjectName(QStringLiteral("MutedHintLabel"));
     layout->addWidget(hint);
 
-    m_tabs->addTab(page, QStringLiteral("Layers"));
+    m_tabs->addTab(page, icons::get(QStringLiteral("layer_stack")), QStringLiteral("Layers"));
+    m_tabs->setIconSize(QSize(18, 18));
 }
 
 void InspectorDock::setSelectedEntity(core::EntityId entityId) {

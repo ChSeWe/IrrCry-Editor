@@ -1,6 +1,7 @@
 #pragma once
 #include "prefab/PrefabSystem.h"
 #include <QWidget>
+#include <QString>
 class QLineEdit;
 class QTreeWidget;
 class QPlainTextEdit;
@@ -10,6 +11,7 @@ class PrefabEditorDock final : public QWidget {
 public:
     explicit PrefabEditorDock(QWidget* parent = nullptr);
     void openAsset(const QString& path);
+    bool focusTool(const QString& toolId);
 signals:
     void instantiateRequested(const QString& assetPath);
 private:

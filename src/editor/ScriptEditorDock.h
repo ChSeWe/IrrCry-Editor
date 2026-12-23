@@ -4,6 +4,7 @@
 #include "engine/IrrlichtSceneService.h"
 
 #include <QWidget>
+#include <QString>
 
 class QComboBox;
 class QLabel;
@@ -30,6 +31,7 @@ public:
     void openScriptClass(const QString& path);
     /** Loads .lua/.elua source text into the script editor pane. */
     void openLuaFile(const QString& path);
+    bool focusTool(const QString& toolId);
 
 signals:
     void scriptApplied(irrcry::core::Node2DId id);

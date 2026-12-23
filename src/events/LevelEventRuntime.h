@@ -5,6 +5,7 @@
 #include <functional>
 #include <deque>
 #include <string>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -13,10 +14,17 @@ namespace irrcry::events {
 // Engine-independent command bridge. The host implements the operations it supports;
 // a missing handler is reported as an execution error rather than silently succeeding.
 struct EventHost {
+    std::function<bool(std::string_view)> variableExists;
     std::function<double(std::string_view)> getNumber;
     std::function<bool(std::string_view)> getBoolean;
+    std::function<std::string(std::string_view)> getString;
+    std::function<std::optional<core::Vec3>(std::string_view)> getVector3;
+    std::function<bool(std::uint64_t)> objectExists;
+    std::function<std::string(std::uint64_t)> objectName;
+    std::function<std::optional<bool>(std::uint64_t)> flowGraphPoint;
     std::function<void(std::string_view, double)> setNumber;
     std::function<void(std::string_view, bool)> setBoolean;
+    std::function<void(std::string_view, std::string_view)> setString;
     std::function<bool(const EventCommandData&, std::uint64_t)> execute;
     std::function<void(std::string_view, std::uint64_t, std::string_view)> emitSignal;
     std::function<void(std::string_view)> showMessage;

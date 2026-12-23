@@ -4,6 +4,7 @@
 #include "prefab/PrefabSystem.h"
 
 #include <filesystem>
+#include <vector>
 
 namespace irrcry::editor {
 
@@ -15,6 +16,13 @@ namespace irrcry::editor {
  */
 [[nodiscard]] bool instantiatePrefabAsset(const std::filesystem::path& assetPath,
                                           engine::IrrlichtSceneService& scene,
+                                          prefab::Diagnostic* diagnostic = nullptr);
+
+/** Transactional variant used by editor undo commands and viewport drag-and-drop. */
+[[nodiscard]] bool instantiatePrefabAsset(const std::filesystem::path& assetPath,
+                                          engine::IrrlichtSceneService& scene,
+                                          const core::Vec3& worldOffset,
+                                          std::vector<core::EntityId>* createdEntityIds,
                                           prefab::Diagnostic* diagnostic = nullptr);
 
 } // namespace irrcry::editor

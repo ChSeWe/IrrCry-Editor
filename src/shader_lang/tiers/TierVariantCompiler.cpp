@@ -5,7 +5,11 @@
 
 namespace irrcry::shader::tiers {
 namespace {
-std::uint64_t hashText(std::string_view s) noexcept { std::uint64_t h=1469598103934665603ull;for(unsigned char c:s){h^=c;h*=1099511628211ull;}return h; }
+std::uint64_t hashText(std::string_view text) noexcept {
+    std::uint64_t hash = 1469598103934665603ull;
+    for (const char rawByte : text) { hash ^= static_cast<unsigned char>(rawByte); hash *= 1099511628211ull; }
+    return hash;
+}
 CompileOptions optionsFor(Tier tier) {
     CompileOptions o; o.specializeTierStatic=true;
     const bool mid=tier!=Tier::Low, high=tier==Tier::High;

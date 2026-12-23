@@ -11,24 +11,32 @@
 #include <vector>
 
 namespace irrcry::project {
-inline constexpr std::uint32_t CurrentSchemaVersion=2;
+inline constexpr std::uint32_t CurrentSchemaVersion=3;
 using MigrationHook = std::function<bool(core::json::Value&, std::string&)>;
 // Register a pure JSON schema migration from version N to N+1. Registration is thread-safe.
 bool registerMigration(std::uint32_t fromVersion, MigrationHook hook);
 bool migrateDocument(core::json::Value& root, std::string* error=nullptr);
 struct ProjectAsset final { assetfmt::Guid guid{}; std::string path; assetfmt::AssetType type{assetfmt::AssetType::Unknown}; };
+/** Ordered Build Settings entry. The vector position is the stable build index: 0 is the startup scene. */
+struct BuildScene final { std::string path; bool enabled{true}; };
 struct Project final {
     std::uint32_t schemaVersion{CurrentSchemaVersion};
     assetfmt::Guid projectId{};
     std::string name{"Untitled"};
     std::string version{"0.1.0"};
     std::string startScene;
+    std::vector<BuildScene> scenes; // Unity-style Build Settings order; scene 0 is always the startup scene.
     std::string worldManifest; // Optional Rev.7 streaming manifest, relative to the project root.
     std::vector<ProjectAsset> assets;
     std::vector<std::string> inputMaps;
     std::vector<std::string> materialFiles;
 };
 struct Diagnostic final { std::size_t line{1},column{1};std::string message; };
+/** Validate and normalize the ordered scene list. If an older project has no list, startScene becomes index 0. */
+bool normalizeBuildScenes(Project&, std::string* error=nullptr);
+/** Resolve an enabled scene by its stable Build Settings index. */
+[[nodiscard]] const BuildScene* buildSceneAt(const Project&, std::size_t buildIndex, bool enabledOnly=true) noexcept;
+[[nodiscard]] std::optional<std::size_t> buildIndexForScene(const Project&, std::string_view path) noexcept;
 std::string serialize(const Project&);
 bool deserialize(std::string_view,Project&,Diagnostic* error=nullptr);
 bool load(const std::filesystem::path&,Project&,Diagnostic* error=nullptr);

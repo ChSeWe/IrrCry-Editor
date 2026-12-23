@@ -2,6 +2,8 @@
 #include "editor/AssetCreationDialog.h"
 #include "editor/EditorIconCatalog.h"
 #include "core/Logger.h"
+#include "assets/AssetDatabase.h"
+#include "core/Utf8Path.h"
 #if IRRCRY_ENABLE_SHADER_HOT_TIERING
 #include "shader_lang/tiers/ShaderWarmupService.h"
 #include "shader_lang/tiers/WarmupManifest.h"
@@ -13,6 +15,8 @@
 #include <QDirIterator>
 #include <QDrag>
 #include <QMimeData>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMouseEvent>
 #include <QFile>
 #include <QFileDialog>
@@ -36,6 +40,7 @@
 
 namespace irrcry::editor {
 namespace {
+
 class AssetDragList final : public QListWidget {
 public:
     using QListWidget::QListWidget;
@@ -47,9 +52,22 @@ protected:
         const QString path = item->data(Qt::UserRole).toString();
         const QString tag = item->data(Qt::UserRole + 1).toString();
         const QString name = item->data(Qt::UserRole + 2).toString();
-        if (path.isEmpty()) { delete mime; return; }
-        mime->setData("application/x-irrcry-asset", (path + QLatin1Char('\n') + tag + QLatin1Char('\n') + name).toUtf8());
-        mime->setText(path);
+        const QString guid = item->data(Qt::UserRole + 3).toString();
+        if (path.isEmpty() || guid.isEmpty()) { delete mime; return; }
+        const QString absolutePath = QFileInfo(path).absoluteFilePath();
+        QJsonObject payload;
+        payload.insert(QStringLiteral("schemaVersion"), 1);
+        payload.insert(QStringLiteral("guid"), guid);
+        payload.insert(QStringLiteral("guidSource"), QStringLiteral("asset-registry"));
+        payload.insert(QStringLiteral("type"), tag);
+        payload.insert(QStringLiteral("path"), absolutePath);
+        payload.insert(QStringLiteral("pluginId"), QString());
+        payload.insert(QStringLiteral("name"), name);
+        mime->setData("application/x-engine-asset", QJsonDocument(payload).toJson(QJsonDocument::Compact));
+        // Temporary compatibility for older external tools; the viewport consumes
+        // the canonical JSON payload first.
+        mime->setData("application/x-irrcry-asset", (absolutePath + QLatin1Char('\n') + tag + QLatin1Char('\n') + name).toUtf8());
+        mime->setText(absolutePath);
         auto* drag = new QDrag(this);
         drag->setMimeData(mime);
         drag->exec(supportedActions, Qt::CopyAction);
@@ -68,12 +86,12 @@ AssetBrowserDock::AssetBrowserDock(QWidget* parent)
     m_browseButton = new QPushButton(this);
     m_newAssetButton = new QPushButton(this);
     m_rcButton = new QPushButton(this);
-    icons::applyIconOnly(m_browseButton, QStringLiteral("project_eproj"), QStringLiteral("Choose asset root folder"), 22);
-    icons::applyIconOnly(m_newAssetButton, QStringLiteral("pak_epak"), QStringLiteral("Create or import a new asset"), 22);
-    icons::applyIconOnly(m_rcButton, QStringLiteral("cmake_build"), QStringLiteral("Cook / Verify asset containers"), 22);
-    m_browseButton->setFixedSize(34, 30);
-    m_newAssetButton->setFixedSize(34, 30);
-    m_rcButton->setFixedSize(34, 30);
+    icons::applyButtonIcon(m_browseButton, QStringLiteral("open_folder"), QStringLiteral("Choose asset root folder"), 16);
+    icons::applyButtonIcon(m_newAssetButton, QStringLiteral("add"), QStringLiteral("Create or import a new asset"), 16);
+    icons::applyButtonIcon(m_rcButton, QStringLiteral("build"), QStringLiteral("Cook / Verify asset containers"), 16);
+    m_browseButton->setMinimumHeight(30);
+    m_newAssetButton->setMinimumHeight(30);
+    m_rcButton->setMinimumHeight(30);
     m_rcButton->setToolTip(QStringLiteral("Cook a source asset into .easset or verify an existing .easset/.epak using IrrCry Asset Pipeline"));
     connect(m_browseButton, &QPushButton::clicked, this, &AssetBrowserDock::onBrowseRootClicked);
     connect(m_newAssetButton, &QPushButton::clicked, this, &AssetBrowserDock::onCreateAssetClicked);
@@ -96,7 +114,7 @@ AssetBrowserDock::AssetBrowserDock(QWidget* parent)
         QStringLiteral("Materials (.emat)"),
         QStringLiteral("Shaders (.eshader)"),
         QStringLiteral("Prefabs (.prefab/.eprefab)"),
-        QStringLiteral("Levels (.crylevel/.scene/.elevel)"),
+        QStringLiteral("Levels (.elevel/.elbin; legacy .crylevel/.scene)"),
         QStringLiteral("Asset Containers (.easset/.epak)"),
         QStringLiteral("Textures (.png/.jpg/.dds/.tga)"),
         QStringLiteral("Audio (.wav/.ogg/.mp3/.flac)"),
@@ -107,15 +125,17 @@ AssetBrowserDock::AssetBrowserDock(QWidget* parent)
         QStringLiteral("Lua Scripts (.lua/.elua)"),
         QStringLiteral("Animated Sprite Frames (.spriteframes)"),
         QStringLiteral("Other Source Files"),
-        QStringLiteral("Material Instances (.ematinst)")
+        QStringLiteral("Material Instances (.ematinst)"),
+        QStringLiteral("Authoring Documents (*.emesh.json, *.eterrain.json, *.evegetation.json, *.ematdoc.json, *.eparticle.json, *.ebtree.json, *.esmartworld.json, *.euqshistory.json, *.edrs.json, *.eschematyc.json, *.efacerig.json, *.emannequin.json, *.eace.json)")
     });
     const QStringList filterIcons{
-        QStringLiteral("project_eproj"), QStringLiteral("meshlet"), QStringLiteral("graph_class"),
-        QStringLiteral("shader_node"), QStringLiteral("shader_eshader"), QStringLiteral("prefab_override"),
-        QStringLiteral("level_elevel"), QStringLiteral("pak_epak"), QStringLiteral("sprite_atlas"),
-        QStringLiteral("event_bus"), QStringLiteral("cpp20"), QStringLiteral("job_threads"),
-        QStringLiteral("sprite_atlas"), QStringLiteral("graph_class"), QStringLiteral("lua"),
-        QStringLiteral("animated_sprite"), QStringLiteral("project_eproj"), QStringLiteral("shader_node")
+        QStringLiteral("project_file"), QStringLiteral("wireframe_mesh"), QStringLiteral("flow_graph"),
+        QStringLiteral("material_graph"), QStringLiteral("shader_compile"), QStringLiteral("prefab_asset"),
+        QStringLiteral("level_scene"), QStringLiteral("asset_folder"), QStringLiteral("texture_albedo"),
+        QStringLiteral("audio"), QStringLiteral("script_file"), QStringLiteral("game_variable"),
+        QStringLiteral("layout_grid"), QStringLiteral("behavior_tree"), QStringLiteral("script_code"),
+        QStringLiteral("animation_clip"), QStringLiteral("project_file"), QStringLiteral("material_asset"),
+        QStringLiteral("material_graph")
     };
     for (int i = 0; i < filterIcons.size() && i < m_typeFilter->count(); ++i)
         m_typeFilter->setItemIcon(i, icons::get(filterIcons.at(i)));
@@ -164,8 +184,25 @@ AssetBrowserDock::~AssetBrowserDock() {
     }
 }
 
+void AssetBrowserDock::setShaderTargetId(const QString& targetId) {
+    const QString normalized = (targetId == QStringLiteral("legacy_gl21") ||
+                                targetId == QStringLiteral("kepler_gl33") ||
+                                targetId == QStringLiteral("nvidia_kepler_gl33"))
+        ? targetId : QStringLiteral("nvidia_kepler_gl33");
+    if (m_shaderTargetId == normalized) return;
+    m_shaderTargetId = normalized;
+    m_lastWarmupKey.clear();
+    if (!m_rootPath.isEmpty()) runShaderWarmup();
+}
+
 void AssetBrowserDock::setRootPath(const QString& path) {
-    m_rootPath = path;
+    m_rootPath = QDir(path).absolutePath();
+    m_assetDatabase = std::make_unique<assets::AssetDatabase>(core::pathFromUtf8(m_rootPath.toUtf8().toStdString()));
+    assets::AssetDatabaseDiagnostic databaseDiagnostic;
+    if (!m_assetDatabase->open(&databaseDiagnostic) || !m_assetDatabase->refresh(&databaseDiagnostic)) {
+        core::Logger::instance().error("Asset Browser GUID database: " + databaseDiagnostic.message);
+        m_assetDatabase.reset();
+    }
     if (m_rootLabel != nullptr) {
         m_rootLabel->setText(QStringLiteral("Root: %1").arg(m_rootPath));
     }
@@ -236,6 +273,11 @@ void AssetBrowserDock::refreshAssets() {
     const QString search = m_searchEdit != nullptr ? m_searchEdit->text().trimmed().toLower() : QString();
     const int filterIdx = m_typeFilter != nullptr ? m_typeFilter->currentIndex() : 0;
     const QDir rootDir(m_rootPath);
+    if (m_assetDatabase) {
+        assets::AssetDatabaseDiagnostic diagnostic;
+        if (!m_assetDatabase->refresh(&diagnostic))
+            core::Logger::instance().error("Asset Browser GUID database refresh failed: " + diagnostic.message);
+    }
 
     QDirIterator it(m_rootPath, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext()) {
@@ -250,7 +292,9 @@ void AssetBrowserDock::refreshAssets() {
             fileNameLower.endsWith(QStringLiteral(".bak")) ||
             fileNameLower == QStringLiteral("latest-crash.txt")) continue;
         const QString rel = rootDir.relativeFilePath(filePath);
-        if (rel.startsWith(QStringLiteral(".irrcry_cooked/"), Qt::CaseInsensitive) ||
+        if (rel.startsWith(QStringLiteral(".irrcry/"), Qt::CaseInsensitive) ||
+            rel.startsWith(QStringLiteral(".irrcry-pipeline/"), Qt::CaseInsensitive) ||
+            rel.startsWith(QStringLiteral(".irrcry_cooked/"), Qt::CaseInsensitive) ||
             rel.startsWith(QStringLiteral(".shadercache/"), Qt::CaseInsensitive) ||
             rel.startsWith(QStringLiteral(".autosave/"), Qt::CaseInsensitive)) continue;
 #if IRRCRY_ENABLE_SHADER_HOT_TIERING
@@ -261,7 +305,23 @@ void AssetBrowserDock::refreshAssets() {
 
         QString tag;
         int category = 0;
-        if (ext == "obj" || ext == "3ds" || ext == "x" || ext == "b3d" || ext == "ms3d" || ext == "fbx" || ext == "irrmesh") {
+        const bool isAuthoringDocument =
+            fileNameLower.endsWith(QStringLiteral(".emesh.json")) ||
+            fileNameLower.endsWith(QStringLiteral(".eterrain.json")) ||
+            fileNameLower.endsWith(QStringLiteral(".evegetation.json")) ||
+            fileNameLower.endsWith(QStringLiteral(".ematdoc.json")) ||
+            fileNameLower.endsWith(QStringLiteral(".eparticle.json")) ||
+            fileNameLower.endsWith(QStringLiteral(".ebtree.json")) ||
+            fileNameLower.endsWith(QStringLiteral(".esmartworld.json")) ||
+            fileNameLower.endsWith(QStringLiteral(".euqshistory.json")) ||
+            fileNameLower.endsWith(QStringLiteral(".edrs.json")) ||
+            fileNameLower.endsWith(QStringLiteral(".eschematyc.json")) ||
+            fileNameLower.endsWith(QStringLiteral(".efacerig.json")) ||
+            fileNameLower.endsWith(QStringLiteral(".emannequin.json")) ||
+            fileNameLower.endsWith(QStringLiteral(".eace.json"));
+        if (isAuthoringDocument) {
+            tag = QStringLiteral("Authoring Document"); category = 18;
+        } else if (ext == "obj" || ext == "3ds" || ext == "x" || ext == "b3d" || ext == "ms3d" || ext == "fbx" || ext == "irrmesh") {
             tag = QStringLiteral("Mesh"); category = 1;
         } else if (ext == "xml" || ext == "egraph") {
             tag = QStringLiteral("Graph"); category = 2;
@@ -275,7 +335,7 @@ void AssetBrowserDock::refreshAssets() {
             tag = QStringLiteral("Legacy Prefab"); category = 5;
         } else if (ext == "eprefab") {
             tag = QStringLiteral("Prefab Asset"); category = 5;
-        } else if (ext == "crylevel" || ext == "scene" || ext == "elevel") {
+        } else if (ext == "crylevel" || ext == "scene" || ext == "elevel" || ext == "elbin") {
             tag = QStringLiteral("Level"); category = 6;
         } else if (ext == "tscn") {
             tag = QStringLiteral("2D Scene"); category = 6;
@@ -316,6 +376,10 @@ void AssetBrowserDock::refreshAssets() {
         item->setData(Qt::UserRole, filePath);
         item->setData(Qt::UserRole + 1, tag);
         item->setData(Qt::UserRole + 2, fi.baseName());
+        if (m_assetDatabase) {
+            const auto guidRecord = m_assetDatabase->findByPath(rel.toUtf8().toStdString());
+            if (guidRecord != nullptr) item->setData(Qt::UserRole + 3, QString::fromStdString(guidRecord->guid.toString()));
+        }
     }
 
     if (m_assetList->count() == 0) {
@@ -344,7 +408,7 @@ void AssetBrowserDock::runShaderWarmup() {
     QStringList sortedFiles;
     for (const auto& rel : m_warmupShaderFiles) sortedFiles << rel;
     sortedFiles.sort();
-    const QString cacheKey = m_driverRenderer + QLatin1Char('|') + m_driverVersion +
+    const QString cacheKey = m_shaderTargetId + QLatin1Char('|') + m_driverRenderer + QLatin1Char('|') + m_driverVersion +
                             QLatin1Char('|') + sortedFiles.join(QLatin1Char(','));
     if (cacheKey == m_lastWarmupKey) return;
     m_lastWarmupKey = cacheKey;
@@ -369,6 +433,8 @@ void AssetBrowserDock::runShaderWarmup() {
 
     // A hand-authored shader_warmup.txt in the asset root limits warmup to the listed
     // variants; without it every discovered .eshader warms all three tiers.
+    const auto warmupTarget = m_shaderTargetId == QStringLiteral("legacy_gl21") ? shader::Target::LegacyGL21 :
+        (m_shaderTargetId == QStringLiteral("nvidia_kepler_gl33") ? shader::Target::KeplerGL33Nvidia : shader::Target::KeplerGL33);
     shader::tiers::WarmupStats stats;
     std::string warmupError;
     const QString manifestPath = rootDir.filePath(QStringLiteral("shader_warmup.txt"));
@@ -377,7 +443,7 @@ void AssetBrowserDock::runShaderWarmup() {
         QFile manifestFile(manifestPath);
         if (manifestFile.open(QIODevice::ReadOnly) &&
             manifest.parse(manifestFile.readAll().toStdString(), &warmupError)) {
-            stats = m_warmupService->warmup(manifest, shader::Target::KeplerGL33, driver, loader, &warmupError);
+            stats = m_warmupService->warmup(manifest, warmupTarget, driver, loader, &warmupError);
         } else {
             core::Logger::instance().warn("Shader warmup manifest ignored: " + warmupError);
             warmupError.clear();
@@ -387,10 +453,10 @@ void AssetBrowserDock::runShaderWarmup() {
         std::vector<std::string> assetPaths;
         assetPaths.reserve(sortedFiles.size());
         for (const auto& rel : sortedFiles) assetPaths.push_back(rel.toStdString());
-        stats = m_warmupService->warmupAll(assetPaths, shader::Target::KeplerGL33, driver, loader, nullptr, &warmupError);
+        stats = m_warmupService->warmupAll(assetPaths, warmupTarget, driver, loader, nullptr, &warmupError);
     }
-    const auto summary = QStringLiteral("Shader warmup (%1): compiled %2, reused %3, failed %4")
-        .arg(cacheDir.absolutePath())
+    const auto summary = QStringLiteral("Shader warmup [%1] (%2): compiled %3, reused %4, failed %5")
+        .arg(m_shaderTargetId, cacheDir.absolutePath())
         .arg(static_cast<int>(stats.compiled))
         .arg(static_cast<int>(stats.reused))
         .arg(static_cast<int>(stats.failed));
@@ -431,6 +497,8 @@ void AssetBrowserDock::onItemDoubleClicked(QListWidgetItem* item) {
         emit openMaterialRequested(path);
     } else if (tag == "Shader") {
         emit openShaderRequested(path);
+    } else if (tag == "Authoring Document") {
+        emit openAuthoringDocumentRequested(path);
     } else if (tag == "Container") {
         onRunResourceCompilerClicked();
     } else if (tag == "Audio" || tag == "Font" || tag == "Input Map" || tag == "Runtime UI" ||
@@ -470,7 +538,7 @@ void AssetBrowserDock::onRunResourceCompilerClicked() {
     } else if (isMaterialSource) {
         toolPath = toolPathFor(QStringLiteral("irrcry-material-compiler"));
         cookedPath += QStringLiteral(".easset");
-        arguments << inputPath << cookedPath << QStringLiteral("kepler_gl33");
+        arguments << inputPath << cookedPath << m_shaderTargetId;
     } else if (isGraphSource) {
         toolPath = toolPathFor(QStringLiteral("irrcry-graph-compiler"));
         cookedPath += QStringLiteral(".icgr");
@@ -487,7 +555,7 @@ void AssetBrowserDock::onRunResourceCompilerClicked() {
                  ext == QStringLiteral("tif") || ext == QStringLiteral("tiff")) assetType = QStringLiteral("texture");
         else if (ext == QStringLiteral("wav") || ext == QStringLiteral("ogg") || ext == QStringLiteral("mp3") || ext == QStringLiteral("flac")) assetType = QStringLiteral("audio");
         else if (ext == QStringLiteral("prefab") || ext == QStringLiteral("eprefab")) assetType = QStringLiteral("prefab");
-        else if (ext == QStringLiteral("scene") || ext == QStringLiteral("elevel") || ext == QStringLiteral("crylevel")) assetType = QStringLiteral("scene");
+        else if (ext == QStringLiteral("scene") || ext == QStringLiteral("elevel") || ext == QStringLiteral("elbin") || ext == QStringLiteral("crylevel")) assetType = QStringLiteral("scene");
         else if (ext == QStringLiteral("ttf") || ext == QStringLiteral("otf")) assetType = QStringLiteral("font");
         else if (input.fileName().endsWith(QStringLiteral(".inputmap.json"))) assetType = QStringLiteral("input");
         else if (input.fileName().endsWith(QStringLiteral(".uilayout.json"))) assetType = QStringLiteral("ui");

@@ -138,8 +138,18 @@ Guid& Guid::operator=(std::string_view text) noexcept {
     if(n==16&&high<0){bytes=parsed;return *this;}
     // Stable name-derived GUID fallback for asset import tools; explicit UUIDs remain preferred.
     std::uint64_t a=14695981039346656037ull,b=1099511628211ull^0x9e3779b97f4a7c15ull;
-    for(unsigned char c:text){a^=c;a*=1099511628211ull;b^=(std::uint64_t(c)+0x9d);b*=0x100000001b3ull;}
-    for(int i=0;i<8;++i){bytes[i]=std::uint8_t(a>>(i*8));bytes[8+i]=std::uint8_t(b>>(i*8));}
+    for (const char rawByte : text) {
+        const auto byte = static_cast<unsigned char>(rawByte);
+        a ^= byte;
+        a *= 1099511628211ull;
+        b ^= (static_cast<std::uint64_t>(byte) + 0x9d);
+        b *= 0x100000001b3ull;
+    }
+    for (std::size_t i = 0; i < 8; ++i) {
+        const auto shift = static_cast<unsigned>(i * 8);
+        bytes[i] = static_cast<std::uint8_t>(a >> shift);
+        bytes[8 + i] = static_cast<std::uint8_t>(b >> shift);
+    }
     bytes[6]=std::uint8_t((bytes[6]&0x0f)|0x50);bytes[8]=std::uint8_t((bytes[8]&0x3f)|0x80);return *this;
 }
 Guid Guid::fromBytes(std::span<const std::uint8_t,16> v) noexcept {Guid g;std::copy(v.begin(),v.end(),g.bytes.begin());return g;}
@@ -162,7 +172,17 @@ bool Guid::isZero() const noexcept {return std::all_of(bytes.begin(),bytes.end()
 
 std::uint32_t crc32(std::span<const std::byte>d) noexcept {std::uint32_t c=0xffffffffu;for(auto b:d){c^=std::to_integer<std::uint8_t>(b);for(int k=0;k<8;++k)c=(c>>1)^((0u-(c&1u))&0xedb88320u);}return ~c;}
 std::uint64_t hash64(std::span<const std::byte>d) noexcept {std::uint64_t h=14695981039346656037ull;for(auto b:d){h^=std::to_integer<std::uint8_t>(b);h*=1099511628211ull;}return h;}
-std::uint64_t hashPath64(std::string_view s) noexcept {std::uint64_t h=14695981039346656037ull;for(unsigned char c:s){if(c=='\\')c='/';c=static_cast<unsigned char>(std::tolower(c));h^=c;h*=1099511628211ull;}return h;}
+std::uint64_t hashPath64(std::string_view text) noexcept {
+    std::uint64_t hash = 14695981039346656037ull;
+    for (const char rawByte : text) {
+        auto byte = static_cast<unsigned char>(rawByte);
+        if (byte == static_cast<unsigned char>('\\')) byte = static_cast<unsigned char>('/');
+        byte = static_cast<unsigned char>(std::tolower(byte));
+        hash ^= byte;
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
 
 bool supportsCompression(Compression codec) noexcept {
     if (codec==Compression::None) return true;
@@ -223,7 +243,7 @@ bool readEAssetBytes(std::span<const std::byte> input,Asset&out,std::string*erro
   char magic[4]{};std::uint16_t ver{},flags{};std::uint32_t type{},count{},reservedA{},reservedB{};Guid guid;std::uint64_t unpacked{},payload{},expectedHash{};if(!f.read(magic,4)||std::string_view(magic,4)!="EAST"||!get16(f,ver)||!get16(f,flags)||!get32(f,type)||!readGuid(f,guid)||!get64(f,unpacked)||!get64(f,payload)||!get64(f,expectedHash)||!get32(f,count)||!get32(f,reservedA)||!get32(f,reservedB))throw std::runtime_error("invalid or truncated EAsset header");
   if(ver!=1||count>100000||guid.isZero()||reservedA!=0||reservedB!=0)throw std::runtime_error("unsupported or invalid EAsset header");
   if ((flags & static_cast<std::uint16_t>(~(Compressed|HasDependencies|Streaming))) != 0) throw std::runtime_error("unknown EAsset header flag bits");
-  if (type>static_cast<std::uint32_t>(AssetType::Prefab) && type!=static_cast<std::uint32_t>(AssetType::RawFile)) throw std::runtime_error("unknown EAsset assetType");
+  if ((type>static_cast<std::uint32_t>(AssetType::VegetationSet) && type!=static_cast<std::uint32_t>(AssetType::RawFile))) throw std::runtime_error("unknown EAsset assetType");
   if (unpacked>MaxFileBytes||payload>MaxFileBytes)
       throw std::runtime_error("EAsset size limit exceeded");
   if(EAssetHeaderBytes+std::uint64_t(count)*EAssetChunkHeaderBytes>fileSize)

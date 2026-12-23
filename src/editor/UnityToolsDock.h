@@ -4,6 +4,7 @@
 
 #include <QTimer>
 #include <QWidget>
+#include <QString>
 
 class QCheckBox;
 class QComboBox;
@@ -11,6 +12,7 @@ class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QTabWidget;
 
 namespace irrcry::editor {
 
@@ -29,6 +31,8 @@ public:
     ~UnityToolsDock() override;
 
     void refreshAll();
+    bool activateToolPage(const QString& pageName);
+    bool focusTool(const QString& toolId);
 
 private slots:
     void onAddGitPackageClicked();
@@ -41,6 +45,7 @@ private slots:
 
 private:
     engine::IrrlichtSceneService* m_sceneService{nullptr};
+    QTabWidget* m_tabs{nullptr};
 
     QListWidget*    m_pkgList{nullptr};
     QLineEdit*      m_gitIdEdit{nullptr};

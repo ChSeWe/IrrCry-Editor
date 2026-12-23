@@ -1,6 +1,7 @@
 #include "editor/GraphEditorWidget.h"
 #include "core/Logger.h"
 #include "editor/GraphItems.h"
+#include "editor/EditorIconCatalog.h"
 #include "graph/GraphSerializer.h"
 #include "graph/NodeRegistry.h"
 
@@ -28,6 +29,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QSize>
 #include <QSplitter>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -874,6 +876,22 @@ GraphEditorWidget::GraphEditorWidget(
 
     m_backRootButton = new QPushButton(QStringLiteral("Back to Root"), this);
     m_backRootButton->setVisible(false);
+
+    const auto setButtonIcon = [](QPushButton* button, const QString& iconId) {
+        if (button == nullptr) return;
+        icons::applyButtonIcon(button, iconId, button->text(), 16);
+    };
+    setButtonIcon(m_runButton, QStringLiteral("play"));
+    setButtonIcon(m_continueButton, QStringLiteral("refresh"));
+    setButtonIcon(m_stepButton, QStringLiteral("keyframe"));
+    setButtonIcon(m_stopButton, QStringLiteral("stop"));
+    setButtonIcon(m_breakpointButton, QStringLiteral("condition_node"));
+    setButtonIcon(m_bindEntityButton, QStringLiteral("object_reference"));
+    setButtonIcon(demoBtn, QStringLiteral("flow_graph"));
+    setButtonIcon(loadBtn, QStringLiteral("open_folder"));
+    setButtonIcon(saveBtn, QStringLiteral("save"));
+    setButtonIcon(substBtn, QStringLiteral("game_variable"));
+    setButtonIcon(m_backRootButton, QStringLiteral("level_scene"));
     m_breadcrumbLabel = new QLabel(QStringLiteral("Graph: Root"), this);
     m_breadcrumbLabel->setObjectName(QStringLiteral("PanelTitleLabel"));
 
@@ -929,6 +947,10 @@ GraphEditorWidget::GraphEditorWidget(
     auto* getTokBtn = new QPushButton(QStringLiteral("Get"), tokensGroup);
     auto* setTokBtn = new QPushButton(QStringLiteral("Set"), tokensGroup);
     auto* delTokBtn = new QPushButton(QStringLiteral("Del"), tokensGroup);
+    setButtonIcon(addTokBtn, QStringLiteral("add"));
+    setButtonIcon(getTokBtn, QStringLiteral("game_variable"));
+    setButtonIcon(setTokBtn, QStringLiteral("game_variable"));
+    setButtonIcon(delTokBtn, QStringLiteral("delete"));
     connect(addTokBtn, &QPushButton::clicked, this, &GraphEditorWidget::onAddTokenClicked);
     connect(getTokBtn, &QPushButton::clicked, this, &GraphEditorWidget::onSpawnTokenGetClicked);
     connect(setTokBtn, &QPushButton::clicked, this, &GraphEditorWidget::onSpawnTokenSetClicked);
@@ -957,6 +979,10 @@ GraphEditorWidget::GraphEditorWidget(
     auto* collapseBtn = new QPushButton(QStringLiteral("Collapse"), modulesGroup);
     auto* callModBtn = new QPushButton(QStringLiteral("Call"), modulesGroup);
     auto* openModBtn = new QPushButton(QStringLiteral("Open"), modulesGroup);
+    setButtonIcon(addModBtn, QStringLiteral("add"));
+    setButtonIcon(collapseBtn, QStringLiteral("object_cluster"));
+    setButtonIcon(callModBtn, QStringLiteral("flow_graph"));
+    setButtonIcon(openModBtn, QStringLiteral("open_folder"));
     collapseBtn->setToolTip(QStringLiteral("Collapse selected nodes into a reusable Graph Module"));
     connect(addModBtn, &QPushButton::clicked, this, &GraphEditorWidget::onAddModuleClicked);
     connect(collapseBtn, &QPushButton::clicked, this, &GraphEditorWidget::onCollapseToModuleClicked);
@@ -1044,7 +1070,7 @@ void GraphEditorWidget::populateDemoGraph(core::EntityId defaultEntityId) {
     spinMod.name = "SpinEntity";
     spinMod.inputs = {
         {"In", core::PortDataType::Exec, {}},
-        {"Entity", core::PortDataType::EntityId, graph::PortValue::makeEntityId(defaultEntityId)},
+        {"Entity", core::PortDataType::EntityReference, graph::PortValue::makeEntityId(defaultEntityId)},
         {"Speed", core::PortDataType::Float, graph::PortValue::makeFloat(45.0f)},
         {"Dt", core::PortDataType::Float, graph::PortValue::makeFloat(0.016f)}
     };
@@ -1417,7 +1443,7 @@ void GraphEditorWidget::onAddTokenClicked() {
     typeCombo->addItem(QStringLiteral("Float"), static_cast<int>(core::PortDataType::Float));
     typeCombo->addItem(QStringLiteral("Vec3"), static_cast<int>(core::PortDataType::Vec3));
     typeCombo->addItem(QStringLiteral("String"), static_cast<int>(core::PortDataType::String));
-    typeCombo->addItem(QStringLiteral("EntityId"), static_cast<int>(core::PortDataType::EntityId));
+    typeCombo->addItem(QStringLiteral("EntityId"), static_cast<int>(core::PortDataType::EntityReference));
     typeCombo->setCurrentIndex(2); // Float
 
     auto* valueEdit = new QLineEdit(QStringLiteral("1.0"), &dlg);

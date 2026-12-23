@@ -36,6 +36,7 @@ public:
     void populateDemoPlatformerMap();
 
     void setTile(int cx, int cy, int tileId, bool autoTileTerrain = true);
+    void setTileCell(int cx, int cy, const TileCell2D& cell);
     [[nodiscard]] TileCell2D getTile(int cx, int cy) const;
 
     void recomputeBitmasks();

@@ -1,26 +1,47 @@
 #include "editor/OutlinerDock.h"
 #include "editor/UndoCommands.h"
+#include "editor/EditorIconCatalog.h"
 
 #include <QAbstractItemView>
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QItemSelectionModel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QSize>
 #include <QTreeWidget>
 #include <QUndoStack>
 #include <QVBoxLayout>
+#include <algorithm>
+#include <utility>
 
 namespace irrcry::editor {
 
 namespace {
 constexpr int kRoleItemId   = Qt::UserRole;
 constexpr int kRoleIsLayer  = Qt::UserRole + 1;
+
+QString entityIconName(engine::EntityKind kind) {
+    switch (kind) {
+    case engine::EntityKind::Empty: return QStringLiteral("object_reference");
+    case engine::EntityKind::Cube: return QStringLiteral("primitive_cube");
+    case engine::EntityKind::Sphere: return QStringLiteral("material_preview");
+    case engine::EntityKind::PointLight: return QStringLiteral("point_light");
+    case engine::EntityKind::Cylinder: return QStringLiteral("primitive_cube");
+    case engine::EntityKind::Plane: return QStringLiteral("wireframe_mesh");
+    case engine::EntityKind::WaterVolume: return QStringLiteral("collision_volume");
+    case engine::EntityKind::ParticleEmitter: return QStringLiteral("particle_emitter");
+    case engine::EntityKind::Decal: return QStringLiteral("decal_stamp");
+    case engine::EntityKind::MeshAsset: return QStringLiteral("mesh_cube");
+    }
+    return QStringLiteral("object_reference");
+}
 } // namespace
 
 OutlinerDock::OutlinerDock(
@@ -44,7 +65,8 @@ OutlinerDock::OutlinerDock(
     m_filterEdit->setClearButtonEnabled(true);
     connect(m_filterEdit, &QLineEdit::textChanged, this, &OutlinerDock::onFilterTextChanged);
 
-    m_addLayerButton = new QPushButton(QStringLiteral("+ Layer"), this);
+    m_addLayerButton = new QPushButton(icons::get(QStringLiteral("layer_stack")), QStringLiteral("+ Layer"), this);
+    m_addLayerButton->setIconSize(QSize(18, 18));
     m_addLayerButton->setToolTip(QStringLiteral("Create a new scene layer"));
     connect(m_addLayerButton, &QPushButton::clicked, this, &OutlinerDock::onAddLayerClicked);
 
@@ -59,7 +81,7 @@ OutlinerDock::OutlinerDock(
     m_tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_tree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     m_tree->setAlternatingRowColors(true);
-    m_tree->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
 
     connect(m_tree, &QTreeWidget::itemSelectionChanged, this, &OutlinerDock::onItemSelectionChanged);
@@ -82,6 +104,9 @@ void OutlinerDock::rebuildTree() {
         return;
     }
 
+    std::vector<core::EntityId> selectionToRestore = m_selectedEntities;
+    if (selectionToRestore.empty() && m_selectedEntity.isValid())
+        selectionToRestore.push_back(m_selectedEntity);
     m_isRebuilding = true;
     QSignalBlocker blocker(m_tree);
     m_tree->clear();
@@ -96,6 +121,8 @@ void OutlinerDock::rebuildTree() {
     for (const auto& layer : layers) {
         auto* layerItem = new QTreeWidgetItem(m_tree);
         layerItem->setText(0, QString::fromStdString(layer.name));
+        layerItem->setIcon(0, icons::get(QStringLiteral("layer_stack")));
+        layerItem->setToolTip(0, QStringLiteral("Scene layer — %1").arg(QString::fromStdString(layer.name)));
         layerItem->setText(1, layer.frozen ? QStringLiteral("Layer [Frozen]") : QStringLiteral("Layer"));
         layerItem->setText(2, QStringLiteral("L%1").arg(layer.id.value));
         layerItem->setData(0, kRoleItemId, static_cast<qulonglong>(layer.id.value));
@@ -111,6 +138,10 @@ void OutlinerDock::rebuildTree() {
                 label += QStringLiteral("  [%1]").arg(QString::fromStdString(ent.groupName));
             }
             entItem->setText(0, label);
+            entItem->setIcon(0, icons::get(entityIconName(ent.kind)));
+            entItem->setToolTip(0, QStringLiteral("%1 — Entity #%2")
+                .arg(QString::fromStdString(engine::toString(ent.kind)))
+                .arg(static_cast<qulonglong>(ent.id.value)));
             entItem->setText(1, QString::fromStdString(engine::toString(ent.kind)));
             entItem->setText(2, QStringLiteral("#%1").arg(ent.id.value));
             entItem->setData(0, kRoleItemId, static_cast<qulonglong>(ent.id.value));
@@ -118,25 +149,33 @@ void OutlinerDock::rebuildTree() {
             entItem->setFlags(entItem->flags() | Qt::ItemIsUserCheckable);
             entItem->setCheckState(0, ent.visible ? Qt::Checked : Qt::Unchecked);
 
-            if (ent.id == m_selectedEntity) {
-                itemToSelect = entItem;
+            if (std::find(selectionToRestore.begin(), selectionToRestore.end(), ent.id) != selectionToRestore.end()) {
+                entItem->setSelected(true);
+                if (itemToSelect == nullptr) itemToSelect = entItem;
             }
         }
 
         layerItem->setExpanded(true);
     }
 
-    if (itemToSelect != nullptr) {
-        m_tree->setCurrentItem(itemToSelect);
-        itemToSelect->setSelected(true);
-    }
+    if (itemToSelect != nullptr)
+        m_tree->setCurrentItem(itemToSelect, 0, QItemSelectionModel::NoUpdate);
 
+    m_selectedEntities.clear();
+    for (const auto& id : selectionToRestore) {
+        if (m_sceneService->getEntity(id) &&
+            std::find(m_selectedEntities.begin(), m_selectedEntities.end(), id) == m_selectedEntities.end())
+            m_selectedEntities.push_back(id);
+    }
+    m_selectedEntity = m_selectedEntities.empty() ? core::EntityId{} : m_selectedEntities.front();
     m_isRebuilding = false;
     applyFilter();
 }
 
 void OutlinerDock::setSelectedEntity(core::EntityId entityId) {
     m_selectedEntity = entityId;
+    m_selectedEntities.clear();
+    if (entityId.isValid()) m_selectedEntities.push_back(entityId);
     if (m_tree == nullptr) {
         return;
     }
@@ -204,44 +243,28 @@ void OutlinerDock::applyFilter() {
 }
 
 void OutlinerDock::onItemSelectionChanged() {
-    if (m_isRebuilding || m_tree == nullptr) {
-        return;
-    }
+    if (m_isRebuilding || m_tree == nullptr) return;
 
     const auto selected = m_tree->selectedItems();
-    if (selected.isEmpty()) {
-        m_selectedEntity = {};
-        emit entitySelected({});
+    m_selectedEntities.clear();
+    for (QTreeWidgetItem* item : selected) {
+        if (item == nullptr || item->data(0, kRoleIsLayer).toBool()) continue;
+        const core::EntityId id{item->data(0, kRoleItemId).toULongLong()};
+        if (id.isValid() && std::find(m_selectedEntities.begin(), m_selectedEntities.end(), id) == m_selectedEntities.end())
+            m_selectedEntities.push_back(id);
+    }
+    if (!m_selectedEntities.empty()) {
+        m_selectedEntity = m_selectedEntities.front();
+        emit entitySelected(m_selectedEntity);
         return;
     }
 
-    QTreeWidgetItem* item = selected.first();
-    if (item == nullptr) {
-        m_selectedEntity = {};
-        emit entitySelected({});
-        return;
+    m_selectedEntity = {};
+    if (!selected.isEmpty() && selected.first() != nullptr &&
+        selected.first()->data(0, kRoleIsLayer).toBool()) {
+        m_activeLayer = core::LayerId{selected.first()->data(0, kRoleItemId).toULongLong()};
     }
-    const bool isLayer = item->data(0, kRoleIsLayer).toBool();
-    const qulonglong rawId = item->data(0, kRoleItemId).toULongLong();
-
-    if (isLayer) {
-        m_activeLayer = core::LayerId{rawId};
-        m_selectedEntity = {};
-        emit entitySelected({});
-        return;
-    }
-
-    m_selectedEntity = core::EntityId{rawId};
-    if (!m_selectedEntity.isValid()) {
-        emit entitySelected({});
-        return;
-    }
-    if (m_sceneService != nullptr) {
-        if (auto rec = m_sceneService->getEntity(m_selectedEntity)) {
-            m_activeLayer = rec->layerId;
-        }
-    }
-    emit entitySelected(m_selectedEntity);
+    emit entitySelected({});
 }
 
 void OutlinerDock::onItemChanged(QTreeWidgetItem* item, int column) {
@@ -294,6 +317,18 @@ void OutlinerDock::onContextMenuRequested(const QPoint& pos) {
     }
 
     QTreeWidgetItem* clickedItem = m_tree->itemAt(pos);
+    // Right-clicking an unselected item makes it the sole context target; right-
+    // clicking inside a current multi-selection preserves the whole selection.
+    if (clickedItem != nullptr && !clickedItem->isSelected()) {
+        m_tree->clearSelection();
+        clickedItem->setSelected(true);
+    }
+    std::vector<core::EntityId> selectedEntities;
+    for (QTreeWidgetItem* selectedItem : m_tree->selectedItems()) {
+        if (selectedItem == nullptr || selectedItem->data(0, kRoleIsLayer).toBool()) continue;
+        const core::EntityId selectedId{selectedItem->data(0, kRoleItemId).toULongLong()};
+        if (selectedId.isValid()) selectedEntities.push_back(selectedId);
+    }
     core::LayerId targetLayer = m_activeLayer.isValid()
         ? m_activeLayer
         : m_sceneService->defaultLayerId();
@@ -350,16 +385,74 @@ void OutlinerDock::onContextMenuRequested(const QPoint& pos) {
     auto* prefabMenu = menu.addMenu(QStringLiteral("Groups & Prefabs"));
     QPointer<OutlinerDock> self(this);
     if (clickedEntity.isValid()) {
-        prefabMenu->addAction(QStringLiteral("Assign Group Name..."), this, [self, clickedEntity]() {
-            if (!self) return;
+        prefabMenu->addAction(QStringLiteral("Assign Group Name to Selection..."), this, [self, clickedEntity]() {
+            if (!self || !self->m_sceneService || !self->m_undoStack) return;
+            std::vector<core::EntityId> targets = self->selectedEntities();
+            if (targets.empty()) targets.push_back(clickedEntity);
             bool ok = false;
             const QString grp = QInputDialog::getText(
                 self, QStringLiteral("Assign Group"), QStringLiteral("Group name:"),
                 QLineEdit::Normal, QStringLiteral("PropGroup_01"), &ok
             ).trimmed();
-            if (!self || !ok || self->m_sceneService == nullptr) return;
-            self->m_sceneService->setEntityGroup(clickedEntity, grp.toStdString());
-            self->rebuildTree();
+            if (!self || !ok || grp.isEmpty() || grp.size() > 128 || grp.contains(QChar::Null)) return;
+            self->m_undoStack->beginMacro(QStringLiteral("Assign Group to %1 Entities").arg(targets.size()));
+            for (const core::EntityId id : targets) {
+                const auto record = self->m_sceneService->getEntity(id);
+                if (!record || record->groupName == grp.toStdString()) continue;
+                self->m_undoStack->push(new SetEntityGroupCommand(
+                    self->m_sceneService, id, record->groupName, grp.toStdString(),
+                    [self](core::EntityId changedId) {
+                        if (!self) return;
+                        self->rebuildTree();
+                        emit self->entityMutated(changedId);
+                    }, self->m_projectDeltaSink));
+            }
+            self->m_undoStack->endMacro();
+        });
+        prefabMenu->addAction(QStringLiteral("Attach Selection Under First Selected"), this, [self, clickedEntity]() {
+            if (!self || !self->m_sceneService || !self->m_undoStack) return;
+            std::vector<core::EntityId> targets = self->selectedEntities();
+            if (targets.empty()) targets.push_back(clickedEntity);
+            if (targets.size() < 2) {
+                QMessageBox::information(self, QStringLiteral("Attach Objects"),
+                    QStringLiteral("Select a parent and at least one child entity."));
+                return;
+            }
+            const core::EntityId parentId = targets.front();
+            if (!self->m_sceneService->getEntity(parentId)) return;
+            self->m_undoStack->beginMacro(QStringLiteral("Attach %1 Entities").arg(targets.size() - 1));
+            for (std::size_t i = 1; i < targets.size(); ++i) {
+                const core::EntityId childId = targets[i];
+                if (childId == parentId) continue;
+                const auto oldParent = self->m_sceneService->getEntityParent(childId);
+                if (oldParent && *oldParent == parentId) continue;
+                self->m_undoStack->push(new SetEntityParentCommand(
+                    self->m_sceneService, childId, oldParent.value_or(core::EntityId{}), parentId,
+                    [self]() { if (self) { self->rebuildTree(); emit self->sceneStructureChanged(); } },
+                    [self](core::EntityId changedId) { if (self) emit self->entityMutated(changedId); },
+                    self->m_projectDeltaSink));
+            }
+            self->m_undoStack->endMacro();
+        });
+        prefabMenu->addAction(QStringLiteral("Detach Selected Objects"), this, [self, clickedEntity]() {
+            if (!self || !self->m_sceneService || !self->m_undoStack) return;
+            std::vector<core::EntityId> targets = self->selectedEntities();
+            if (targets.empty()) targets.push_back(clickedEntity);
+            std::vector<std::pair<core::EntityId, core::EntityId>> attached;
+            for (const core::EntityId id : targets) {
+                const auto parent = self->m_sceneService->getEntityParent(id);
+                if (parent) attached.emplace_back(id, *parent);
+            }
+            if (attached.empty()) return;
+            self->m_undoStack->beginMacro(QStringLiteral("Detach %1 Entities").arg(attached.size()));
+            for (const auto& [id, parent] : attached) {
+                self->m_undoStack->push(new SetEntityParentCommand(
+                    self->m_sceneService, id, parent, {},
+                    [self]() { if (self) { self->rebuildTree(); emit self->sceneStructureChanged(); } },
+                    [self](core::EntityId changedId) { if (self) emit self->entityMutated(changedId); },
+                    self->m_projectDeltaSink));
+            }
+            self->m_undoStack->endMacro();
         });
         prefabMenu->addAction(QStringLiteral("Save as Prefab (.prefab)..."), this, [self, clickedEntity]() {
             if (!self) return;
@@ -406,13 +499,91 @@ void OutlinerDock::onContextMenuRequested(const QPoint& pos) {
             if (!self) return;
             emit self->focusEntityRequested(clickedEntity);
         });
-        menu.addAction(QStringLiteral("Delete Entity"), this, [self, clickedEntity]() {
+        menu.addAction(QStringLiteral("Rename Entity..."), this, [self, clickedEntity]() {
+            if (!self || !self->m_sceneService || !self->m_undoStack) return;
+            const auto record = self->m_sceneService->getEntity(clickedEntity);
+            if (!record) return;
+            bool accepted = false;
+            const QString newName = QInputDialog::getText(
+                self, QStringLiteral("Rename Entity"), QStringLiteral("New name:"),
+                QLineEdit::Normal, QString::fromStdString(record->name), &accepted).trimmed();
+            if (!self || !accepted || newName.isEmpty() || newName.size() > 128 ||
+                newName.contains(QChar::Null) || newName.toStdString() == record->name) return;
+            self->m_undoStack->push(new SetEntityNameCommand(
+                self->m_sceneService, clickedEntity, record->name, newName.toStdString(),
+                [self](core::EntityId changedId) {
+                    if (!self) return;
+                    self->rebuildTree();
+                    emit self->entityMutated(changedId);
+                }, self->m_projectDeltaSink));
+        });
+        const auto deleteTargets = selectedEntities.empty()
+            ? std::vector<core::EntityId>{clickedEntity} : selectedEntities;
+        const QString deleteLabel = deleteTargets.size() > 1
+            ? QStringLiteral("Delete %1 Selected Entities").arg(static_cast<qulonglong>(deleteTargets.size()))
+            : QStringLiteral("Delete Entity");
+        menu.addAction(deleteLabel, this, [self, deleteTargets]() {
             if (!self) return;
-            self->deleteEntityViaUndo(clickedEntity);
+            self->deleteEntitiesViaUndo(deleteTargets);
         });
     }
 
     menu.exec(vp->mapToGlobal(pos));
+}
+
+
+std::vector<core::EntityId> OutlinerDock::selectedEntities() const {
+    std::vector<core::EntityId> result;
+    if (m_tree == nullptr) return result;
+    const auto items = m_tree->selectedItems();
+    result.reserve(static_cast<std::size_t>(items.size()));
+    for (QTreeWidgetItem* item : items) {
+        if (item == nullptr || item->data(0, kRoleIsLayer).toBool()) continue;
+        const core::EntityId id{item->data(0, kRoleItemId).toULongLong()};
+        if (id.isValid()) result.push_back(id);
+    }
+    return result;
+}
+
+void OutlinerDock::selectAllEntities() {
+    if (m_tree == nullptr) return;
+    m_tree->clearSelection();
+    const auto selectChildren = [&](const auto& self, QTreeWidgetItem* parent) -> void {
+        if (parent == nullptr) return;
+        for (int i = 0; i < parent->childCount(); ++i) {
+            QTreeWidgetItem* child = parent->child(i);
+            if (child == nullptr || child->isHidden()) continue;
+            if (!child->data(0, kRoleIsLayer).toBool()) child->setSelected(true);
+            self(self, child);
+        }
+    };
+    for (int i = 0; i < m_tree->topLevelItemCount(); ++i) {
+        QTreeWidgetItem* item = m_tree->topLevelItem(i);
+        if (item == nullptr || item->isHidden()) continue;
+        selectChildren(selectChildren, item);
+    }
+}
+
+void OutlinerDock::selectNoEntities() {
+    if (m_tree != nullptr) m_tree->clearSelection();
+}
+
+void OutlinerDock::invertEntitySelection() {
+    if (m_tree == nullptr) return;
+    const auto invertChildren = [&](const auto& self, QTreeWidgetItem* parent) -> void {
+        if (parent == nullptr) return;
+        for (int i = 0; i < parent->childCount(); ++i) {
+            QTreeWidgetItem* child = parent->child(i);
+            if (child == nullptr || child->isHidden()) continue;
+            if (!child->data(0, kRoleIsLayer).toBool()) child->setSelected(!child->isSelected());
+            self(self, child);
+        }
+    };
+    for (int i = 0; i < m_tree->topLevelItemCount(); ++i) {
+        QTreeWidgetItem* item = m_tree->topLevelItem(i);
+        if (item == nullptr || item->isHidden()) continue;
+        invertChildren(invertChildren, item);
+    }
 }
 
 void OutlinerDock::onAddLayerClicked() {
@@ -470,19 +641,27 @@ void OutlinerDock::spawnEntityViaUndo(engine::EntityKind kind, core::LayerId tar
 }
 
 void OutlinerDock::deleteEntityViaUndo(core::EntityId entityId) {
-    if (m_sceneService == nullptr || m_undoStack == nullptr || !entityId.isValid()) {
-        return;
-    }
+    deleteEntitiesViaUndo(std::vector<core::EntityId>{entityId});
+}
 
-    auto rec = m_sceneService->getEntity(entityId);
-    if (!rec) {
-        return;
-    }
+void OutlinerDock::deleteEntitiesViaUndo(std::vector<core::EntityId> entityIds) {
+    if (m_sceneService == nullptr || m_undoStack == nullptr || entityIds.empty()) return;
+    std::erase_if(entityIds, [this](core::EntityId id) {
+        return !id.isValid() || !m_sceneService->getEntity(id);
+    });
+    if (entityIds.empty()) return;
+
+    const QString targetDescription = entityIds.size() == 1
+        ? QStringLiteral("the selected entity and all of its descendants")
+        : QStringLiteral("%1 selected entities and all descendants").arg(static_cast<qulonglong>(entityIds.size()));
+    if (QMessageBox::question(this, QStringLiteral("Confirm Delete"),
+            QStringLiteral("Delete %1? This operation can be undone.").arg(targetDescription),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
 
     QPointer<OutlinerDock> self(this);
     m_undoStack->push(new DeleteEntityCommand(
         m_sceneService,
-        *rec,
+        std::move(entityIds),
         [self]() {
             if (!self) return;
             self->rebuildTree();

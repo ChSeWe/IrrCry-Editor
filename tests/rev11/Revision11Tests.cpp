@@ -15,6 +15,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <cstring>
@@ -103,6 +104,45 @@ int main() {
         scripting::ScriptClassDefinition noGuid;
         noGuid.name = "NoGuid";
         assert(!registry.registerClass(std::move(noGuid), &error) && !error.empty());
+
+        scripting::ScriptClassDefinition badFunctionName;
+        badFunctionName.classGuid = assetfmt::Guid{"55555555-6666-4777-8888-999999999999"};
+        badFunctionName.name = "BadFunctionName";
+        badFunctionName.customFunctions.push_back({"bad name", {}});
+        assert(!registry.registerClass(std::move(badFunctionName), &error));
+        scripting::ScriptClassDefinition duplicateFunctions;
+        duplicateFunctions.classGuid = assetfmt::Guid{"66666666-7777-4888-9999-aaaaaaaaaaaa"};
+        duplicateFunctions.name = "DuplicateFunctions";
+        duplicateFunctions.customFunctions.push_back({"run", {}});
+        duplicateFunctions.customFunctions.push_back({"run", {}});
+        assert(!registry.registerClass(std::move(duplicateFunctions), &error));
+
+        scripting::ScriptClassDefinition reservedFunction;
+        reservedFunction.classGuid = assetfmt::Guid{"77777777-8888-4999-aaaa-bbbbbbbbbbbb"};
+        reservedFunction.name = "ReservedFunction";
+        reservedFunction.customFunctions.push_back({"registerClass", {}});
+        assert(!registry.registerClass(std::move(reservedFunction), &error));
+
+        scripting::ScriptClassDefinition duplicateEvents;
+        duplicateEvents.classGuid = assetfmt::Guid{"88888888-9999-4aaa-bbbb-cccccccccccc"};
+        duplicateEvents.name = "DuplicateEvents";
+        duplicateEvents.events.push_back({"OnReady"});
+        duplicateEvents.events.push_back({"OnReady"});
+        assert(!registry.registerClass(std::move(duplicateEvents), &error));
+
+        scripting::ScriptClassDefinition reservedField;
+        reservedField.classGuid = assetfmt::Guid{"99999999-aaaa-4bbb-8ccc-dddddddddddd"};
+        reservedField.name = "ReservedField";
+        reservedField.serializeFields.push_back({"scriptClassEntry", scripting::ScriptPropertyType::Bool,
+                                                  scripting::ScriptValue::makeBool(false)});
+        assert(!registry.registerClass(std::move(reservedField), &error));
+
+        scripting::ScriptClassDefinition mismatchedDefault;
+        mismatchedDefault.classGuid = assetfmt::Guid{"aaaaaaaa-bbbb-4ccc-8ddd-ffffffffffff"};
+        mismatchedDefault.name = "MismatchedDefault";
+        mismatchedDefault.serializeFields.push_back({"enabled", scripting::ScriptPropertyType::Bool,
+                                                      scripting::ScriptValue::makeFloat(1.0f)});
+        assert(!registry.registerClass(std::move(mismatchedDefault), &error));
 
         // Value round trips across every property type.
         using scripting::ScriptPropertyType;
@@ -200,7 +240,23 @@ int main() {
         assert(cpp.header.find("float patrol_speed{55.0f};") != std::string::npos);
         assert(cpp.header.find("void on_tick(const irrcry::scripting::ScriptContext& ctx, double deltaSeconds);") != std::string::npos);
         assert(cpp.source.find("SpinningDrone.generated.cpp") != std::string::npos);
+        assert(cpp.source.find("ctx.invokeCustomFunction") != std::string::npos);
+        assert(cpp.source.find("ScriptValue::makeBool(p1)") != std::string::npos);
+        assert(cpp.source.find("ScriptValue::makeFloat(p2)") != std::string::npos);
+        assert(cpp.source.find("TODO: implementation") == std::string::npos);
+        assert(cpp.header.find("bool blink(const irrcry::scripting::ScriptContext& ctx, bool p1, float p2);") != std::string::npos);
+        assert(cpp.header.find("static bool invokeCustomFunction(") != std::string::npos);
+        assert(cpp.source.find("std::strcmp(functionName, \"blink\")") != std::string::npos);
+        assert(cpp.source.find("arguments[0].type != irrcry::scripting::ScriptPropertyType::Bool") != std::string::npos);
+        assert(cpp.source.find("arguments[1].type != irrcry::scripting::ScriptPropertyType::Float") != std::string::npos);
+        assert(cpp.source.find("std::strcmp(functionName, \"blink\")") != std::string::npos);
+        assert(cpp.source.find("instance.blink(ctx, arguments[0].boolValue, arguments[1].floatValue)") != std::string::npos);
         assert(cpp.source.find("definition.classGuid = irrcry::assetfmt::Guid{\"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\"}") != std::string::npos);
+
+        auto invalidCodegen = parsed;
+        invalidCodegen.customFunctions.front().name = "bad; injected";
+        scripting::CppClassCodegen rejectedCodegen;
+        assert(!scripting::generateCppClass(invalidCodegen, rejectedCodegen, &error));
         std::string module;
         assert(scripting::generateCppModule({parsed}, module, &error));
         assert(module.find("irrcry_script_module_abi") != std::string::npos);
@@ -452,6 +508,22 @@ int main() {
             }, &error);
         assert(native.valid() && native.classCount() == 1);
         assert(native.hasClass(assetfmt::Guid{"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"}));
+
+        // Native custom functions are dispatched through the module entry with
+        // exact parameter types; unknown names and invalid signatures fail closed.
+        const auto directInstance = native.createInstance(
+            assetfmt::Guid{"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"}, 99, &error);
+        assert(directInstance != 0);
+        scripting::ScriptContext customCtx;
+        customCtx.self = core::EntityId{99};
+        const std::array customArgs{
+            scripting::ScriptValue::makeBool(true),
+            scripting::ScriptValue::makeFloat(0.25f)};
+        assert(native.invokeCustomFunction(directInstance, customCtx, "blink", customArgs));
+        assert(!native.invokeCustomFunction(directInstance, customCtx, "missing", customArgs));
+        const std::array invalidArgs{scripting::ScriptValue::makeInt(1)};
+        assert(!native.invokeCustomFunction(directInstance, customCtx, "blink", invalidArgs));
+        native.destroyInstance(directInstance);
 
         scripting::ScriptTickScheduler scheduler(registry, cssp, &bus);
         scheduler.setBackend(scripting::ScriptBackend::NativeCpp, {

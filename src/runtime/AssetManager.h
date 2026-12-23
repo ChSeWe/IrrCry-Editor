@@ -6,6 +6,7 @@
 #include <deque>
 #include <filesystem>
 #include <future>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -33,6 +34,8 @@ public:
 
     bool mountDirectory(const std::filesystem::path& directory);
     bool mountEpak(const std::filesystem::path& package,std::string* error=nullptr);
+    /** Installs a copy-owning redirect resolver; intended to be created from the project AssetRedirectRegistry. */
+    void setPathRedirectResolver(std::function<std::optional<std::string>(std::string_view)> resolver);
     void clearMounts();
     [[nodiscard]] std::shared_ptr<const AssetBlob> load(std::string_view virtualPath);
     /** Queues disk I/O on one bounded worker; the manager must outlive the returned future. */
@@ -60,6 +63,7 @@ private:
     bool m_stopWorker{false};
     std::vector<std::filesystem::path> m_mounts;
     std::vector<assetfmt::Epak> m_packages;
+    std::function<std::optional<std::string>(std::string_view)> m_pathRedirectResolver;
     std::unordered_map<std::string, std::shared_ptr<AssetBlob>> m_cache;
 };
 

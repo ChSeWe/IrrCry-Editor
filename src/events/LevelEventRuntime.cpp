@@ -50,8 +50,19 @@ bool LevelEventRuntime::startEvent(const LevelEvent& event, std::uint64_t entity
         std::find(stack.begin(), stack.end(), event.id) != stack.end()) return false;
     EventContext ctx;
     ctx.entityId = entityId;
+    ctx.variableExists = [this](std::string_view k) { return m_host.variableExists && m_host.variableExists(k); };
     ctx.number = [this](std::string_view k) { return m_host.getNumber ? m_host.getNumber(k) : 0.0; };
     ctx.boolean = [this](std::string_view k) { return m_host.getBoolean ? m_host.getBoolean(k) : false; };
+    ctx.string = [this](std::string_view k) { return m_host.getString ? m_host.getString(k) : std::string{}; };
+    ctx.vector3 = [this](std::string_view k) { return m_host.getVector3 ? m_host.getVector3(k) : std::optional<core::Vec3>{}; };
+    ctx.objectExists = [this](std::uint64_t id) { return m_host.objectExists && m_host.objectExists(id); };
+    ctx.objectName = [this](std::uint64_t id) { return m_host.objectName ? m_host.objectName(id) : std::string{}; };
+    ctx.flowGraphPoint = [this](std::uint64_t id) -> std::optional<bool> {
+        if (m_host.flowGraphPoint) return m_host.flowGraphPoint(id);
+        bool available = false;
+        const bool value = readFlowGraphConditionPoint(id, &available);
+        return available ? std::optional<bool>{value} : std::nullopt;
+    };
     const auto* page = LevelEventSystem::selectPage(event, ctx);
     if (!page) return false;
     stack.push_back(event.id);
@@ -79,6 +90,7 @@ bool LevelEventRuntime::execute(Instance& instance, const EventCommandData& cmd)
         if ((cmd.text == "true" || cmd.text == "false") && m_host.setBoolean) {
             m_host.setBoolean(key, cmd.text == "true"); return true;
         }
+        if (!cmd.text.empty() && m_host.setString) { m_host.setString(key, cmd.text); return true; }
         if (m_host.setNumber) { m_host.setNumber(key, cmd.value); return true; }
         return false;
     }

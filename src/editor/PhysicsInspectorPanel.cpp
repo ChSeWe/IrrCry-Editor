@@ -38,7 +38,7 @@ void PhysicsInspectorPanel::buildUi() {
     layout->setSpacing(8);
 
     // 1. Selected Entity RigidBody Inspector
-    auto* rbGroup = new QGroupBox(QStringLiteral("RigidBody Collider (Jolt 3D)"), container);
+    auto* rbGroup = new QGroupBox(QStringLiteral("RigidBody Collider (Jolt 3D)"), container);rbGroup->setObjectName(QStringLiteral("physics.rigidBody"));
     auto* rbLayout = new QVBoxLayout(rbGroup);
 
     auto* headerRow = new QHBoxLayout();
@@ -119,7 +119,7 @@ void PhysicsInspectorPanel::buildUi() {
     layout->addWidget(rbGroup);
 
     // 2. Debug-Draw & Raycast Verification Group
-    auto* debugGroup = new QGroupBox(QStringLiteral("Debug Overlay & Queries"), container);
+    auto* debugGroup = new QGroupBox(QStringLiteral("Debug Overlay & Queries"), container);debugGroup->setObjectName(QStringLiteral("physics.debugQueries"));
     auto* debugLayout = new QVBoxLayout(debugGroup);
 
     m_debugDrawCheck = new QCheckBox(QStringLiteral("Wireframe Physics Debug-Draw (3D + 2D)"), debugGroup);
@@ -138,7 +138,7 @@ void PhysicsInspectorPanel::buildUi() {
     layout->addWidget(debugGroup);
 
     // 3. Real-Time Physics Telemetry & Benchmark
-    auto* metricsGroup = new QGroupBox(QStringLiteral("Fixed-Timestep Solver Telemetry (1/60s)"), container);
+    auto* metricsGroup = new QGroupBox(QStringLiteral("Fixed-Timestep Solver Telemetry (1/60s)"), container);metricsGroup->setObjectName(QStringLiteral("physics.telemetry"));
     auto* metricsLayout = new QFormLayout(metricsGroup);
 
     m_backendLabel = new QLabel(QStringLiteral("--"), metricsGroup);
@@ -156,6 +156,16 @@ void PhysicsInspectorPanel::buildUi() {
 
     scroll->setWidget(container);
     root->addWidget(scroll);
+}
+
+bool PhysicsInspectorPanel::focusTool(const QString& toolId) {
+    if (toolId.isEmpty()) return false;
+    if (auto* target = findChild<QWidget*>(toolId)) {
+        target->setFocusPolicy(Qt::StrongFocus);
+        target->setFocus(Qt::OtherFocusReason);
+        return true;
+    }
+    return false;
 }
 
 void PhysicsInspectorPanel::setSelectedEntity(core::EntityId entityId) {

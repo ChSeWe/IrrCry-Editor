@@ -55,6 +55,12 @@ struct EntitySnapshot {
     std::optional<JournalMaterial> material;
 };
 
+enum class PrefabBatchOperation : std::uint8_t { Create = 1, Delete = 2 };
+struct PrefabBatchDelta final {
+    PrefabBatchOperation operation{PrefabBatchOperation::Create};
+    std::vector<EntitySnapshot> entities;
+};
+
 [[nodiscard]] std::vector<std::byte> serializeTransform(const core::Transform& transform);
 [[nodiscard]] std::optional<core::Transform> parseTransform(const std::vector<std::byte>& payload);
 
@@ -69,6 +75,11 @@ struct EntitySnapshot {
 
 [[nodiscard]] std::vector<std::byte> serializeEntitySnapshot(const EntitySnapshot& snapshot);
 [[nodiscard]] std::optional<EntitySnapshot> parseEntitySnapshot(const std::vector<std::byte>& payload);
+[[nodiscard]] std::vector<std::byte> serializePrefabBatch(PrefabBatchOperation operation,
+                                                           const std::vector<EntitySnapshot>& entities,
+                                                           std::string* error = nullptr);
+[[nodiscard]] std::optional<PrefabBatchDelta> parsePrefabBatch(const std::vector<std::byte>& payload,
+                                                               std::string* error = nullptr);
 
 /** Record factories for the editor mutation sites; sequence numbers are assigned by append(). */
 [[nodiscard]] DeltaRecord makeTransformRecord(std::uint64_t entityId, const core::Transform& transform);
@@ -80,5 +91,10 @@ struct EntitySnapshot {
 [[nodiscard]] std::optional<JournalMaterial> parseMaterialChange(const std::vector<std::byte>& payload);
 [[nodiscard]] DeltaRecord makeMaterialRecord(std::uint64_t entityId, const JournalMaterial& material);
 [[nodiscard]] DeltaRecord makeEntityDeleteRecord(std::uint64_t entityId);
+[[nodiscard]] DeltaRecord makePrefabBatchRecord(PrefabBatchOperation operation,
+                                                const std::vector<EntitySnapshot>& entities);
+/** Generic atomic entity subtree transaction, sharing the stable batch payload schema. */
+[[nodiscard]] DeltaRecord makeEntityBatchRecord(PrefabBatchOperation operation,
+                                                const std::vector<EntitySnapshot>& entities);
 
 } // namespace irrcry::project::journal

@@ -29,7 +29,7 @@ QColor portColorForType(core::PortDataType type) {
         case core::PortDataType::Float:    return QColor(98, 201, 94);
         case core::PortDataType::Vec3:     return QColor(229, 170, 56);
         case core::PortDataType::String:   return QColor(190, 110, 230);
-        case core::PortDataType::EntityId: return QColor(77, 160, 238);
+        case core::PortDataType::EntityReference: return QColor(77, 160, 238);
         case core::PortDataType::Geometry: return QColor(94, 194, 164);
         case core::PortDataType::Vec2: return QColor(224, 142, 82);
         case core::PortDataType::Vec4: return QColor(213, 122, 184);

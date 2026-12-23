@@ -1,6 +1,8 @@
 #include "core/EntityManager.h"
 #include "runtime/AnimationStateMachine.h"
 #include "runtime/AssetManager.h"
+#include "assets/AssetDatabase.h"
+#include "assets/AssetRedirects.h"
 #include "runtime/InputSystem.h"
 #include "runtime/Localization.h"
 #include "runtime/NavigationGrid.h"
@@ -20,6 +22,7 @@
 #include <iostream>
 #include <limits>
 #include <string>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -112,16 +115,30 @@ static void testAssets() {
     const auto root = fs::temp_directory_path() / "irrcry_runtime_assets_test";
     fs::create_directories(root);
     { std::ofstream f(root / "hello.txt", std::ios::binary); f << "hello asset"; }
+    { std::ofstream f(root / "renamed.txt", std::ios::binary); f << "redirected asset"; }
     irrcry::runtime::AssetManager assets;
     assert(assets.mountDirectory(root));
     const auto blob = assets.load("hello.txt");
     assert(blob && blob->bytes.size() == 11u && blob->contentHash != 0u);
     assert(assets.loadText("hello.txt").value() == "hello asset");
+
+    // Soft path redirects are snapshotted from the project registry and applied
+    // before cache lookup, so legacy virtual paths still resolve after a rename.
+    irrcry::assets::AssetDatabase database(root);
+    irrcry::assets::AssetDatabaseDiagnostic dbError;
+    assert(database.open(&dbError));
+    const irrcry::assetfmt::Guid currentGuid("12345678-2222-4222-8222-123456789abc");
+    assert(database.registerAsset("renamed.txt", irrcry::assetfmt::AssetType::RawFile, currentGuid, &dbError));
+    irrcry::assets::AssetRedirectRegistry redirects;
+    std::string redirectError;
+    assert(redirects.addPathRedirect("legacy.txt", "renamed.txt", &redirectError));
+    assets.setPathRedirectResolver(redirects.makePathResolver());
+    assert(assets.loadText("legacy.txt").value() == "redirected asset");
     const auto asyncBlob = assets.loadAsync("hello.txt").get();
     assert(asyncBlob && asyncBlob->contentHash == blob->contentHash);
     assert(!assets.load("../outside.txt"));
     assert(!assets.load("..\\outside.txt"));
-    assert(assets.evictUnused() == 0u);
+    assert(assets.evictUnused() == 1u);
     assert(assets.cachedAssetCount() == 1u);
     assets.clearMounts();
     assert(assets.cachedAssetCount() == 0u && !assets.load("hello.txt"));
@@ -137,7 +154,12 @@ static void testAnimation() {
     irrcry::runtime::AnimationStateMachine machine;
     assert(machine.addClip({"idle", 1.0f, true}));
     assert(machine.addClip({"run", 0.5f, true}));
-    assert(machine.addTransition({"idle", "run", "moving", true, {}}));
+    irrcry::runtime::AnimationTransition transition{};
+    transition.from = "idle";
+    transition.to = "run";
+    transition.boolParameter = "moving";
+    transition.expectedValue = true;
+    assert(machine.addTransition(std::move(transition)));
     machine.setBool("moving", true);
     machine.update(0.016f);
     assert(machine.currentState() == "run");

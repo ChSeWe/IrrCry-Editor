@@ -28,7 +28,7 @@ I build it for my own needs, the 2,5 ghz intel core i5 and nivida geforce gt 650
 ### AI-Assisted Development
 
 This project is developed with assistance from generative AI tools.
-AI is used as a development aid for selected tasks, including code generation, debugging, refactoring, documentation and implementation support.
+AI is used as a development aid for selected tasks, including code generation, debugging, refactoring, documentation, implementation and icon generation support.
 Project architecture, technical direction, feature requirements and final integration decisions are maintained by the project maintainer.
 AI-assisted contributions are reviewed and tested before being accepted into the project.
 The project is maintained as an independent software development effort. AI assistance does not replace project ownership, technical responsibility or maintenance.

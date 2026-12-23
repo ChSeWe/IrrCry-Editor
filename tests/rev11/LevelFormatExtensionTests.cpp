@@ -231,10 +231,15 @@ void testEClassCodegenSignatures() {
     assert(scripting::generateCppClass(definition, generated, &error));
     (void)error;
     const auto& source = generated.source;
-    // The definition must repeat the declared parameter list.
-    const auto def = source.find("void Turret::aimAt(float p1, irrcry::core::Vec3 p2, "
-                                 "const irrcry::assetfmt::Guid& p3)");
+    // Custom functions are executable host-dispatch wrappers, not generated no-op stubs.
+    const auto def = source.find("bool Turret::aimAt(const irrcry::scripting::ScriptContext& ctx, float p1, "
+                                 "irrcry::core::Vec3 p2, const irrcry::assetfmt::Guid& p3)");
     assert(def != std::string::npos);
+    assert(source.find("ScriptValue::makeFloat(p1)") != std::string::npos);
+    assert(source.find("ScriptValue::makeVec3(p2)") != std::string::npos);
+    assert(source.find("ScriptValue::makeAssetGuid(p3)") != std::string::npos);
+    assert(source.find("ctx.invokeCustomFunction") != std::string::npos);
+    assert(source.find("TODO: implementation") == std::string::npos);
 }
 
 void testIntToFloatCoercion() {

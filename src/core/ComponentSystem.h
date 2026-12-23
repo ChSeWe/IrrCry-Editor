@@ -88,6 +88,9 @@ struct AIBehaviorComponent final : public IEntityComponent {
     [[nodiscard]] std::string displayName() const override { return "AIBehavior (MNM/BT)"; }
 
     std::string behaviorTreeName{"PatrolAndSeek"};
+    // Authoring tree + initial blackboard are embedded so .elevel saves retain the link.
+    std::string behaviorTreeJson;
+    std::string behaviorBlackboardJson;
     float moveSpeed{3.5f};
     float sightRange{16.0f};
     Vec3 patrolTarget{6.0f, 1.0f, 6.0f};

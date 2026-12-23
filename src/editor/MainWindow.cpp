@@ -22,6 +22,10 @@
 #include "editor/Viewport2DWidget.h"
 #endif
 #include "editor/ScriptEditorDock.h"
+#include "editor/SandboxFeatureCatalogDock.h"
+#if IRCRY_EDITOR_HAS_AUTHORING
+#include "editor/AuthoringSuiteDock.h"
+#endif
 #include "editor/TerrainEnvDock.h"
 #include "editor/TrackViewDock.h"
 #include "editor/UndoCommands.h"
@@ -43,6 +47,7 @@
 #include <QActionGroup>
 #include <QHash>
 #include <QSize>
+#include <QSet>
 #include <QCloseEvent>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -64,6 +69,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPointer>
+#include <QPalette>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QStatusBar>
@@ -71,14 +77,29 @@
 #include <QStringList>
 #include <QTabWidget>
 #include <QTimer>
+#include <QVariantMap>
 #include <QToolBar>
 #include <QUndoStack>
+#include <QUndoView>
 #include <QApplication>
 #include <QLineEdit>
+#include <QInputDialog>
+#include <QHeaderView>
+#include <QAbstractItemView>
+#include <QJsonParseError>
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QTableWidgetItem>
+#include <QTableWidget>
+#include <QListWidgetItem>
+#include <QListWidget>
+#include <QKeySequenceEdit>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDateTime>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QProcess>
@@ -87,6 +108,8 @@
 #include <QDir>
 #include <QSysInfo>
 #include <QStandardPaths>
+#include <QTemporaryFile>
+#include <unordered_set>
 #include <cmath>
 #include <filesystem>
 #include <limits>
@@ -96,7 +119,7 @@
 namespace irrcry::editor {
 
 namespace {
-constexpr const char* kSettingsGroupWindow = "Workspace/IrrCryEditor_3_CryStyle";
+constexpr const char* kSettingsGroupWindow = "Workspace/IrrCryEditor_4_ConceptWorkspace";
 constexpr const char* kSettingsKeyGeometry = "geometry";
 constexpr const char* kSettingsKeyState    = "windowState";
 } // namespace
@@ -106,7 +129,7 @@ MainWindow::MainWindow(QWidget* parent)
     , m_undoStack(new QUndoStack(this)) {
     icons::initialize();
     setObjectName(QStringLiteral("MainWindow"));
-    setWindowTitle(QStringLiteral("IrrCry Editor — 2D/3D Workspace"));
+    setWindowTitle(QStringLiteral("IrrCry Editor — Game Development Workspace"));
     // Use the supplied IrrCry Editor brand mark as the native window icon.
     // Register multiple source sizes so Qt can select a crisp image for the
     // title bar, taskbar and high-DPI window surfaces instead of scaling a
@@ -118,7 +141,8 @@ MainWindow::MainWindow(QWidget* parent)
             QSize(iconSize, iconSize), QIcon::Normal, QIcon::Off);
     }
     setWindowIcon(applicationIcon);
-    resize(1680, 980);
+    setMinimumSize(1280, 720);
+    resize(1536, 960);
 
     setDockNestingEnabled(true);
     setDockOptions(
@@ -146,7 +170,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     m_viewport = new IrrViewportWidget(&m_sceneService, m_viewportModeTabs);
     m_viewport->setObjectName(QStringLiteral("CentralIrrViewport"));
-    m_viewportModeTabs->addTab(m_viewport, icons::get(QStringLiteral("irrlicht_3d_cube")), QStringLiteral("Perspective"));
+    m_viewportModeTabs->addTab(m_viewport, icons::get(QStringLiteral("primitive_cube")), QStringLiteral("Perspective"));
 #if IRCRY_EDITOR_ENABLE_2D_SCENE_EDITOR
     m_viewport2D = new Viewport2DWidget(&m_sceneService, m_viewportModeTabs);
     m_viewport2D->setObjectName(QStringLiteral("CentralViewport2D"));
@@ -167,15 +191,7 @@ MainWindow::MainWindow(QWidget* parent)
                 if (!alive->load(std::memory_order_acquire) || !self) {
                     return;
                 }
-                prefab::Diagnostic diagnostic;
-                const bool created = instantiatePrefabAsset(core::pathFromUtf8(assetPath.toUtf8().toStdString()), self->m_sceneService, &diagnostic);
-                if (!created) {
-                    QMessageBox::warning(self, QStringLiteral("Prefab instantiation failed"),
-                        QString::fromStdString(diagnostic.message));
-                    return;
-                }
-                self->onSceneStructureChanged();
-                core::Logger::instance().info("Instantiated prefab: " + assetPath.toUtf8().toStdString());
+                self->instantiatePrefabUndoable(assetPath, {});
             });
     }
     if (m_assetBrowserWidget != nullptr) {
@@ -525,14 +541,7 @@ MainWindow::MainWindow(QWidget* parent)
             }
         });
         connect(m_assetBrowserWidget, &AssetBrowserDock::instantiatePrefabRequested, this, [this](const QString& filePath) {
-            std::string err;
-            const auto ids = m_sceneService.instantiatePrefabFromFile(filePath.toUtf8().toStdString(), {0.0f, 0.0f, 0.0f}, &err);
-            if (!ids.empty()) {
-                onSceneStructureChanged();
-                onEntitySelected(ids.front());
-            } else if (!err.empty()) {
-                core::Logger::instance().error(err);
-            }
+            instantiatePrefabUndoable(filePath, {});
         });
         connect(m_assetBrowserWidget, &AssetBrowserDock::openMaterialRequested, this, [this](const QString& filePath) {
             if (m_rev6ToolsWidget != nullptr) m_rev6ToolsWidget->openMaterialFile(filePath);
@@ -542,6 +551,18 @@ MainWindow::MainWindow(QWidget* parent)
             if (m_rev6ToolsWidget != nullptr) m_rev6ToolsWidget->openShaderFile(filePath);
             if (m_rev6ToolsDock != nullptr) { m_rev6ToolsDock->show(); m_rev6ToolsDock->raise(); m_rev6ToolsDock->activateWindow(); }
         });
+#if IRCRY_EDITOR_HAS_AUTHORING
+        connect(m_assetBrowserWidget, &AssetBrowserDock::openAuthoringDocumentRequested, this, [this](const QString& filePath) {
+            if (m_authoringSuiteWidget == nullptr) return;
+            const QString lower = filePath.toLower();
+            const QStringList suffixes{QStringLiteral(".emesh.json"),QStringLiteral(".eterrain.json"),QStringLiteral(".evegetation.json"),QStringLiteral(".ematdoc.json"),QStringLiteral(".eparticle.json"),QStringLiteral(".ebtree.json"),QStringLiteral(".esmartworld.json"),QStringLiteral(".euqshistory.json"),QStringLiteral(".edrs.json"),QStringLiteral(".eschematyc.json"),QStringLiteral(".efacerig.json"),QStringLiteral(".emannequin.json"),QStringLiteral(".eace.json")};
+            int page = 0;
+            for (int i=0;i<suffixes.size();++i) if (lower.endsWith(suffixes.at(i))) { page=i; break; }
+            if (auto* tabs = m_authoringSuiteWidget->findChild<QTabWidget*>()) tabs->setCurrentIndex(page);
+            m_authoringSuiteWidget->openDocument(filePath);
+            if (m_authoringSuiteDock != nullptr) { m_authoringSuiteDock->show(); m_authoringSuiteDock->raise(); m_authoringSuiteDock->activateWindow(); }
+        });
+#endif
     }
     if (m_consoleWidget != nullptr) {
         connect(m_consoleWidget, &ConsoleDock::commandSubmitted, this, &MainWindow::onConsoleCommandSubmitted);
@@ -877,7 +898,7 @@ MainWindow::~MainWindow() {
 
 void MainWindow::setupDockWidgets() {
     // Left stack: CryEngine-style Create Objects palette above the Scene Explorer.
-    m_createObjectsDock = new QDockWidget(QStringLiteral("Create Objects"), this);
+    m_createObjectsDock = new QDockWidget(QStringLiteral("Create Object"), this);
     m_createObjectsDock->setObjectName(QStringLiteral("CreateObjectsDock"));
     m_createObjectsDock->setAllowedAreas(Qt::AllDockWidgetAreas);
     m_createObjectsWidget = new CreateObjectsDock(m_createObjectsDock);
@@ -885,7 +906,7 @@ void MainWindow::setupDockWidgets() {
     addDockWidget(Qt::LeftDockWidgetArea, m_createObjectsDock);
 
     // Left Dock: Layer & Group Scene Explorer
-    m_outlinerDock = new QDockWidget(QStringLiteral("Scene Explorer"), this);
+    m_outlinerDock = new QDockWidget(QStringLiteral("Level Explorer"), this);
     m_outlinerDock->setObjectName(QStringLiteral("SceneOutlinerDock"));
     m_outlinerDock->setAllowedAreas(Qt::AllDockWidgetAreas);
     m_outlinerWidget = new OutlinerDock(&m_sceneService, m_undoStack, m_outlinerDock);
@@ -942,7 +963,7 @@ void MainWindow::setupDockWidgets() {
     tabifyDockWidget(m_rollupInspectorDock, m_physicsInspectorDock);
 
     // Revision 6: Material/Shader, Input Action Map, Runtime UI Designer and .eproj recovery.
-    m_rev6ToolsDock = new QDockWidget(QStringLiteral("Material / Shader / UI Editors"), this);
+    m_rev6ToolsDock = new QDockWidget(QStringLiteral("Material Editor"), this);
     m_rev6ToolsDock->setObjectName(QStringLiteral("Rev6ToolsDock"));
     m_rev6ToolsDock->setAllowedAreas(Qt::AllDockWidgetAreas);
     m_rev6ToolsWidget = new Rev6ToolsDock(m_rev6ToolsDock);
@@ -954,6 +975,24 @@ void MainWindow::setupDockWidgets() {
     // journal, and offer journal-based recovery once a project has been opened.
     setupProjectJournal();
     connect(m_rev6ToolsWidget, &Rev6ToolsDock::projectOpened, this, &MainWindow::onProjectOpened);
+    connect(m_rev6ToolsWidget, &Rev6ToolsDock::shaderTargetChanged, this, [this](const QString& targetId) {
+        if (m_assetBrowserWidget) m_assetBrowserWidget->setShaderTargetId(targetId);
+    });
+    if (m_assetBrowserWidget) m_assetBrowserWidget->setShaderTargetId(m_rev6ToolsWidget->shaderTargetId());
+    connect(m_rev6ToolsWidget, &Rev6ToolsDock::buildSceneRequested, this, &MainWindow::onBuildSceneRequested);
+    connect(m_rev6ToolsWidget, &Rev6ToolsDock::buildSettingsChanged, this, [this] {
+        if (!m_rev6ToolsWidget) return;
+        const auto snapshot = m_rev6ToolsWidget->projectSnapshot();
+        std::string error;
+        if (!m_sceneSequence.updateConfiguration(snapshot, &error)) {
+            QMessageBox::warning(this, QStringLiteral("Build Settings"), QString::fromStdString(error));
+            return;
+        }
+        if (const auto active = m_sceneSequence.activeBuildIndex())
+            m_activeBuildSceneIndex = *active;
+        else
+            m_activeBuildSceneIndex = 0;
+    });
 
 #if IRCRY_EDITOR_HAS_WORLD_TOOLS
     m_worldToolsDock = new QDockWidget(QStringLiteral("World Authoring (Terrain / Foliage / Splines / Decals)"), this);
@@ -982,50 +1021,73 @@ void MainWindow::setupDockWidgets() {
     tabifyDockWidget(m_rollupInspectorDock, m_prefabEditorDock);
 #endif
 
+    // Implemented-feature catalog. Only features with a concrete implementation
+    // and source-level coverage are exposed as available editor tools.
+    m_sandboxFeaturesDock = new QDockWidget(QStringLiteral("Sandbox Feature Coverage"), this);
+    m_sandboxFeaturesDock->setObjectName(QStringLiteral("SandboxFeatureCatalogDock"));
+    m_sandboxFeaturesDock->setAllowedAreas(Qt::AllDockWidgetAreas);
+    m_sandboxFeaturesWidget = new SandboxFeatureCatalogDock(m_sandboxFeaturesDock);
+    m_sandboxFeaturesDock->setWidget(m_sandboxFeaturesWidget);
+    addDockWidget(Qt::BottomDockWidgetArea, m_sandboxFeaturesDock);
+
+#if IRCRY_EDITOR_HAS_AUTHORING
+    m_authoringSuiteDock = new QDockWidget(QStringLiteral("Advanced Authoring Suite"), this);
+    m_authoringSuiteDock->setObjectName(QStringLiteral("AdvancedAuthoringSuiteDock"));
+    m_authoringSuiteDock->setAllowedAreas(Qt::AllDockWidgetAreas);
+    m_authoringSuiteWidget = new AuthoringSuiteDock(&m_sceneService, m_authoringSuiteDock);
+    m_authoringSuiteDock->setWidget(m_authoringSuiteWidget);
+    addDockWidget(Qt::RightDockWidgetArea, m_authoringSuiteDock);
+    tabifyDockWidget(m_rollupInspectorDock, m_authoringSuiteDock);
+#endif
+
     m_rollupInspectorDock->raise();
 
     // Use the provided icon atlas consistently on dock-window actions and title chrome.
     const auto setDockIcon = [](QDockWidget* dock, const QString& iconName) {
         if (dock != nullptr) dock->setWindowIcon(icons::get(iconName));
     };
-    setDockIcon(m_createObjectsDock, QStringLiteral("viewport_2d3d"));
-    setDockIcon(m_outlinerDock, QStringLiteral("ecs_entity"));
+    setDockIcon(m_createObjectsDock, QStringLiteral("primitive_cube"));
+    setDockIcon(m_outlinerDock, QStringLiteral("level_scene"));
 #if IRCRY_EDITOR_ENABLE_2D_SCENE_EDITOR
-    setDockIcon(m_scene2DDock, QStringLiteral("sprite_atlas"));
+    setDockIcon(m_scene2DDock, QStringLiteral("texture_albedo"));
 #endif
-    setDockIcon(m_rollupInspectorDock, QStringLiteral("graph_class"));
-    setDockIcon(m_terrainEnvDock, QStringLiteral("terrain_sculpt"));
-    setDockIcon(m_unityToolsDock, QStringLiteral("ik_animation"));
-    setDockIcon(m_physicsInspectorDock, QStringLiteral("jolt_rigidbody"));
-    setDockIcon(m_rev6ToolsDock, QStringLiteral("shader_node"));
+    setDockIcon(m_rollupInspectorDock, QStringLiteral("object_reference"));
+    setDockIcon(m_terrainEnvDock, QStringLiteral("terrain"));
+    setDockIcon(m_unityToolsDock, QStringLiteral("animation_clip"));
+    setDockIcon(m_physicsInspectorDock, QStringLiteral("collision_volume"));
+    setDockIcon(m_rev6ToolsDock, QStringLiteral("material_graph"));
 #if IRCRY_EDITOR_HAS_WORLD_TOOLS
-    setDockIcon(m_worldToolsDock, QStringLiteral("spline"));
+    setDockIcon(m_worldToolsDock, QStringLiteral("spline_area"));
 #endif
 #if IRCRY_EDITOR_HAS_DIAGNOSTICS
-    setDockIcon(m_diagnosticsDock, QStringLiteral("fps_profiler"));
+    setDockIcon(m_diagnosticsDock, QStringLiteral("profiler_graph"));
 #endif
 #if IRCRY_EDITOR_HAS_PREFABS
-    setDockIcon(m_prefabEditorDock, QStringLiteral("prefab_override"));
+    setDockIcon(m_prefabEditorDock, QStringLiteral("prefab_asset"));
+#endif
+    setDockIcon(m_sandboxFeaturesDock, QStringLiteral("flow_graph"));
+#if IRCRY_EDITOR_HAS_AUTHORING
+    setDockIcon(m_authoringSuiteDock, QStringLiteral("material_graph"));
 #endif
 
     // Bottom Docks: Console, Flow Graph, Script Editor 2D, TrackView, Asset Browser
-    m_consoleDock = new QDockWidget(QStringLiteral("Console"), this);
+    m_consoleDock = new QDockWidget(QStringLiteral("Console / Output"), this);
     m_consoleDock->setObjectName(QStringLiteral("ConsoleDock"));
     m_consoleDock->setAllowedAreas(Qt::AllDockWidgetAreas);
     m_consoleWidget = new ConsoleDock(m_consoleDock);
     m_consoleDock->setWidget(m_consoleWidget);
-    m_consoleDock->setWindowIcon(icons::get(QStringLiteral("job_threads")));
+    m_consoleDock->setWindowIcon(icons::get(QStringLiteral("console")));
     addDockWidget(Qt::BottomDockWidgetArea, m_consoleDock);
 #if IRCRY_EDITOR_HAS_DIAGNOSTICS
     if (m_diagnosticsDock != nullptr) tabifyDockWidget(m_consoleDock, m_diagnosticsDock);
 #endif
 
-    m_flowGraphDock = new QDockWidget(QStringLiteral("Flow Graph — Separate Tool Window"), this);
+    m_flowGraphDock = new QDockWidget(QStringLiteral("Flow Graph"), this);
     m_flowGraphDock->setObjectName(QStringLiteral("FlowGraphDock"));
     m_flowGraphDock->setAllowedAreas(Qt::AllDockWidgetAreas);
     m_graphEditorWidget = new GraphEditorWidget(&m_sceneService, m_flowGraphDock);
     m_flowGraphDock->setWidget(m_graphEditorWidget);
-    m_flowGraphDock->setWindowIcon(icons::get(QStringLiteral("graph_class")));
+    m_flowGraphDock->setWindowIcon(icons::get(QStringLiteral("flow_graph")));
     addDockWidget(Qt::BottomDockWidgetArea, m_flowGraphDock);
     tabifyDockWidget(m_consoleDock, m_flowGraphDock);
 
@@ -1034,16 +1096,16 @@ void MainWindow::setupDockWidgets() {
     m_scriptEditorDock->setAllowedAreas(Qt::AllDockWidgetAreas);
     m_scriptEditorWidget = new ScriptEditorDock(&m_sceneService, m_scriptEditorDock);
     m_scriptEditorDock->setWidget(m_scriptEditorWidget);
-    m_scriptEditorDock->setWindowIcon(icons::get(QStringLiteral("lua")));
+    m_scriptEditorDock->setWindowIcon(icons::get(QStringLiteral("script_code")));
     addDockWidget(Qt::BottomDockWidgetArea, m_scriptEditorDock);
     tabifyDockWidget(m_consoleDock, m_scriptEditorDock);
 
-    m_trackViewDock = new QDockWidget(QStringLiteral("TrackView / Animation Timeline"), this);
+    m_trackViewDock = new QDockWidget(QStringLiteral("Track View / Sequencer"), this);
     m_trackViewDock->setObjectName(QStringLiteral("TrackViewDock"));
     m_trackViewDock->setAllowedAreas(Qt::AllDockWidgetAreas);
     m_trackViewWidget = new TrackViewDock(&m_sceneService, m_trackViewDock);
     m_trackViewDock->setWidget(m_trackViewWidget);
-    m_trackViewDock->setWindowIcon(icons::get(QStringLiteral("timeline")));
+    m_trackViewDock->setWindowIcon(icons::get(QStringLiteral("time_ruler")));
     addDockWidget(Qt::BottomDockWidgetArea, m_trackViewDock);
     tabifyDockWidget(m_consoleDock, m_trackViewDock);
 
@@ -1052,21 +1114,18 @@ void MainWindow::setupDockWidgets() {
     m_assetBrowserDock->setAllowedAreas(Qt::AllDockWidgetAreas);
     m_assetBrowserWidget = new AssetBrowserDock(m_assetBrowserDock);
     m_assetBrowserDock->setWidget(m_assetBrowserWidget);
-    m_assetBrowserDock->setWindowIcon(icons::get(QStringLiteral("project_eproj")));
-    addDockWidget(Qt::BottomDockWidgetArea, m_assetBrowserDock);
-    tabifyDockWidget(m_consoleDock, m_assetBrowserDock);
+    m_assetBrowserDock->setWindowIcon(icons::get(QStringLiteral("project_file")));
+    addDockWidget(Qt::RightDockWidgetArea, m_assetBrowserDock);
 
-    // Keep the content browser as the permanent lower work area (similar to UE's
-    // Content Drawer); the console remains one click away as a sibling tab.
-    tabifyDockWidget(m_assetBrowserDock, m_consoleDock);
-    m_assetBrowserDock->raise();
+    // Asset and material browsing occupy the inner-right column; output and
+    // graph/timeline tools remain grouped in the lower work area.
 
     m_eventDock = new QDockWidget(QStringLiteral("Level Events"), this);
     m_eventDock->setObjectName(QStringLiteral("LevelEventDock"));
     m_eventDock->setAllowedAreas(Qt::AllDockWidgetAreas);
     m_eventWidget = new EventDock(m_eventDock);
     m_eventDock->setWidget(m_eventWidget);
-    m_eventDock->setWindowIcon(icons::get(QStringLiteral("event_bus")));
+    m_eventDock->setWindowIcon(icons::get(QStringLiteral("event_trigger")));
     addDockWidget(Qt::RightDockWidgetArea, m_eventDock);
     tabifyDockWidget(m_rollupInspectorDock, m_eventDock);
     connect(m_eventWidget, &EventDock::eventsChanged, this, [this]() {
@@ -1076,10 +1135,34 @@ void MainWindow::setupDockWidgets() {
     m_eventWidget->setEvents(m_sceneService.levelEvents());
 
     events::EventHost eventHost;
+    eventHost.variableExists = [this](std::string_view key) { const std::string name(key); return m_eventNumbers.contains(name) || m_eventBooleans.contains(name) || m_eventStrings.contains(name); };
     eventHost.getNumber = [this](std::string_view key) { const auto it=m_eventNumbers.find(std::string(key)); return it==m_eventNumbers.end()?0.0:it->second; };
     eventHost.getBoolean = [this](std::string_view key) { const auto it=m_eventBooleans.find(std::string(key)); return it!=m_eventBooleans.end()&&it->second; };
+    eventHost.getString = [this](std::string_view key) { const auto it=m_eventStrings.find(std::string(key)); return it==m_eventStrings.end()?std::string{}:it->second; };
+    eventHost.getVector3 = [this](std::string_view key) -> std::optional<core::Vec3> {
+        const std::string name(key);
+        if (const auto it=m_eventVectors.find(name); it!=m_eventVectors.end()) return it->second;
+        std::string value=name;
+        if (value.rfind("entity:",0)==0) value.erase(0,7);
+        else if (value.rfind("object:",0)==0) value.erase(0,7);
+        std::string property="position";
+        if (const auto dot=value.find('.'); dot!=std::string::npos) { property=value.substr(dot+1); value.resize(dot); }
+        try {
+            const auto id=static_cast<std::uint64_t>(std::stoull(value));
+            const auto entity=m_sceneService.getEntity(core::EntityId{id});
+            if (!entity) return std::nullopt;
+            if (property=="position") return entity->transform.position;
+            if (property=="rotation" || property=="rotationEulerDeg") return entity->transform.rotationEulerDeg;
+            if (property=="scale") return entity->transform.scale;
+        } catch (...) {}
+        return std::nullopt;
+    };
+    eventHost.objectExists = [this](std::uint64_t id) { return m_sceneService.getEntity(core::EntityId{id}).has_value(); };
+    eventHost.objectName = [this](std::uint64_t id) { const auto entity=m_sceneService.getEntity(core::EntityId{id}); return entity?entity->name:std::string{}; };
+    eventHost.flowGraphPoint = [](std::uint64_t id) -> std::optional<bool> { bool found=false; const bool value=events::readFlowGraphConditionPoint(id,&found); return found ? std::optional<bool>{value} : std::nullopt; };
     eventHost.setNumber = [this](std::string_view key,double value) { m_eventNumbers[std::string(key)]=value; };
     eventHost.setBoolean = [this](std::string_view key,bool value) { m_eventBooleans[std::string(key)]=value; };
+    eventHost.setString = [this](std::string_view key,std::string_view value) { m_eventStrings[std::string(key)]=std::string(value); };
     eventHost.showMessage = [this](std::string_view message) { if(statusBar()) statusBar()->showMessage(QString::fromUtf8(message.data(),int(message.size())),3000); };
     eventHost.emitSignal = [this](std::string_view signal,std::uint64_t entity,std::string_view payload) {
         if(m_graphEditorWidget) m_graphEditorWidget->triggerNamedEvent(std::string(signal),core::EntityId{entity},std::string(payload));
@@ -1108,7 +1191,25 @@ void MainWindow::setupDockWidgets() {
         }
         case events::EventCommand::DestroyEntity: { const bool ok=m_sceneService.destroyEntity(id); if(ok)onSceneStructureChanged(); return ok; }
         case events::EventCommand::PlayAudio: return m_sceneService.playAudioTrigger(cmd.name.empty()?cmd.target:cmd.name,id);
-        case events::EventCommand::ChangeLevel: { std::string err; const bool ok=m_sceneService.loadLevelFromFile(cmd.target,&err); if(ok){onSceneInitialized();if(m_eventWidget)m_eventWidget->setEvents(m_sceneService.levelEvents());QTimer::singleShot(0,this,[this]{if(m_levelEventRuntime){m_levelEventRuntime->setEvents(m_sceneService.levelEvents());(void)m_levelEventRuntime->trigger("Auto",0,"level-change");(void)m_levelEventRuntime->trigger("Parallel",0,"level-change");}});} else if(!err.empty())core::Logger::instance().error(err); return ok; }
+        case events::EventCommand::ChangeLevel: {
+            std::string err;
+            if(cmd.target.rfind("build:",0)==0 || cmd.target.rfind("build-index:",0)==0 || cmd.target.rfind("scene-index:",0)==0) {
+                const auto colon=cmd.target.find(':'); const std::string selector=cmd.target.substr(colon+1);
+                int index=-1;
+                if(selector=="next") index=m_rev6ToolsWidget?m_rev6ToolsWidget->adjacentBuildSceneIndex(static_cast<int>(m_activeBuildSceneIndex),1):-1;
+                else if(selector=="previous" || selector=="prev") index=m_rev6ToolsWidget?m_rev6ToolsWidget->adjacentBuildSceneIndex(static_cast<int>(m_activeBuildSceneIndex),-1):-1;
+                else { try { std::size_t parsed=0; index=std::stoi(selector,&parsed); if(parsed!=selector.size())index=-1; } catch(...) { index=-1; } }
+                if(index<0) { core::Logger::instance().warn("Change Level could not resolve the requested Build Settings scene: "+selector); return false; }
+                return loadBuildSceneIndex(static_cast<std::size_t>(index),project::SceneLoadMode::Replace,&err);
+            }
+            const bool ok=m_sceneService.loadLevelFromFile(cmd.target,&err);
+            if(ok){
+                if(m_rev6ToolsWidget){const int index=m_rev6ToolsWidget->buildSceneIndex(QString::fromStdString(cmd.target));if(index>=0){m_activeBuildSceneIndex=static_cast<std::size_t>(index);}}
+                onSceneInitialized();if(m_eventWidget)m_eventWidget->setEvents(m_sceneService.levelEvents());
+                QTimer::singleShot(0,this,[this]{if(m_levelEventRuntime){m_levelEventRuntime->setEvents(m_sceneService.levelEvents());(void)m_levelEventRuntime->trigger("Auto",0,"level-change");(void)m_levelEventRuntime->trigger("Parallel",0,"level-change");}});
+            } else if(!err.empty())core::Logger::instance().error(err);
+            return ok;
+        }
         case events::EventCommand::Camera: if(m_viewport){m_viewport->focusOnEntity(id);return true;} return false;
         default: return false;
         }
@@ -1131,14 +1232,20 @@ void MainWindow::setupDockWidgets() {
     m_levelEventTimer=new QTimer(this); m_levelEventTimer->setInterval(16);
     connect(m_levelEventTimer,&QTimer::timeout,this,[this]{ m_sceneService.tickEntityAnimations(); if(m_levelEventRuntime)m_levelEventRuntime->tick(0.016,256); });
     m_levelEventTimer->start();
-    connect(m_viewport,&IrrViewportWidget::assetDropped,this,[this](const QString& path,const QString& tag,const QString& name,float worldX,float worldY,float worldZ){
+    connect(m_viewport,&IrrViewportWidget::assetDroppedDetailed,this,[this](const QString& assetGuid,const QString& tag,const QString& path,const QString& pluginId,const QString& name,float worldX,float worldY,float worldZ){
+        Q_UNUSED(assetGuid);
+        Q_UNUSED(pluginId);
+        if (!m_undoStack) return;
         if(tag==QStringLiteral("Mesh")) {
             core::Transform tf; tf.position={worldX,worldY,worldZ};
-            const auto id=m_sceneService.createEntity(engine::EntityKind::MeshAsset,name.toStdString(),m_sceneService.defaultLayerId(),tf,true,{},path.toUtf8().toStdString());
-            if(id.isValid()){onSceneStructureChanged();onEntitySelected(id);}
+            m_undoStack->push(new CreateEntityCommand(
+                &m_sceneService, engine::EntityKind::MeshAsset, name.toStdString(),
+                m_sceneService.defaultLayerId(), tf,
+                [this](){ onSceneStructureChanged(); },
+                [this](core::EntityId id){ onEntitySelected(id); },
+                m_projectDeltaSink, path.toUtf8().toStdString()));
         } else if(tag==QStringLiteral("Legacy Prefab") || tag==QStringLiteral("Prefab Asset")) {
-            std::string err; const auto ids=m_sceneService.instantiatePrefabFromFile(path.toUtf8().toStdString(),{worldX,worldY,worldZ},&err);
-            if(!ids.empty()){onSceneStructureChanged();onEntitySelected(ids.front());} else if(!err.empty())core::Logger::instance().error(err);
+            instantiatePrefabUndoable(path, {worldX, worldY, worldZ});
         } else if(tag==QStringLiteral("Texture") && m_selectedEntity.isValid()) {
             // Assign the dropped texture as the diffuse layer while keeping every
             // other material parameter of the entity.
@@ -1156,41 +1263,66 @@ void MainWindow::setupDockWidgets() {
         }
     });
 
-    // Tool windows are true top-level floating QDockWidgets on first launch. They
-    // can still be docked manually by users, but are never forced into the bottom tab strip.
-    auto makeFloatingTool = [](QDockWidget* dock, const QRect& geometry) {
-        if (!dock) return;
-        dock->setFloating(true);
-        dock->setGeometry(geometry);
-        dock->hide();
-    };
-    makeFloatingTool(m_flowGraphDock, QRect(220, 110, 1080, 690));
-    makeFloatingTool(m_trackViewDock, QRect(180, 160, 1220, 560));
-    makeFloatingTool(m_scriptEditorDock, QRect(260, 180, 1000, 650));
-    makeFloatingTool(m_rev6ToolsDock, QRect(300, 120, 1100, 720));
-    // Keep the default screenshot-like workspace clean. Specialist panels remain
-    // available from View/Window and can be re-docked at any time.
+    // Build the default workspace in native C++ using the submitted .ui only as
+    // a design/reference document. No QUUiLoader/uic-generated UI is used.
+    // Left column: creation palette over the Level Explorer.
+    addDockWidget(Qt::LeftDockWidgetArea, m_createObjectsDock);
+    addDockWidget(Qt::LeftDockWidgetArea, m_outlinerDock);
+    splitDockWidget(m_createObjectsDock, m_outlinerDock, Qt::Vertical);
 #if IRCRY_EDITOR_ENABLE_2D_SCENE_EDITOR
-    makeFloatingTool(m_scene2DDock, QRect(120, 150, 360, 620));
-#endif
-    makeFloatingTool(m_unityToolsDock, QRect(280, 150, 520, 720));
-    makeFloatingTool(m_physicsInspectorDock, QRect(320, 170, 520, 700));
-#if IRCRY_EDITOR_HAS_WORLD_TOOLS
-    makeFloatingTool(m_worldToolsDock, QRect(360, 190, 560, 720));
-#endif
-#if IRCRY_EDITOR_HAS_DIAGNOSTICS
-    makeFloatingTool(m_diagnosticsDock, QRect(400, 210, 900, 520));
-#endif
-#if IRCRY_EDITOR_HAS_PREFABS
-    makeFloatingTool(m_prefabEditorDock, QRect(440, 230, 680, 700));
+    if (m_scene2DDock) tabifyDockWidget(m_outlinerDock, m_scene2DDock);
 #endif
 
-    // Match the narrow left creation/explorer column and compact right inspector column.
-    // Avoid cross-area resizeDocks calls: Qt may otherwise produce inconsistent splitter ratios.
-    resizeDocks({m_createObjectsDock, m_outlinerDock}, {190, 500}, Qt::Vertical);
-    resizeDocks({m_createObjectsDock, m_outlinerDock}, {250, 250}, Qt::Horizontal);
-    resizeDocks({m_rollupInspectorDock, m_terrainEnvDock}, {300, 300}, Qt::Horizontal);
-    resizeDocks({m_assetBrowserDock}, {250}, Qt::Vertical);
+    // Inner-right column: Asset Browser / Material Editor.
+    addDockWidget(Qt::RightDockWidgetArea, m_assetBrowserDock);
+    addDockWidget(Qt::RightDockWidgetArea, m_rev6ToolsDock);
+    splitDockWidget(m_assetBrowserDock, m_rollupInspectorDock, Qt::Horizontal);
+    tabifyDockWidget(m_assetBrowserDock, m_rev6ToolsDock);
+
+    // Outer-right column: Properties and context-specific authoring tabs.
+    tabifyDockWidget(m_rollupInspectorDock, m_terrainEnvDock);
+    tabifyDockWidget(m_rollupInspectorDock, m_eventDock);
+    tabifyDockWidget(m_rollupInspectorDock, m_unityToolsDock);
+    tabifyDockWidget(m_rollupInspectorDock, m_physicsInspectorDock);
+#if IRCRY_EDITOR_HAS_WORLD_TOOLS
+    if (m_worldToolsDock) tabifyDockWidget(m_rollupInspectorDock, m_worldToolsDock);
+#endif
+#if IRCRY_EDITOR_HAS_PREFABS
+    if (m_prefabEditorDock) tabifyDockWidget(m_rollupInspectorDock, m_prefabEditorDock);
+#endif
+
+    // Bottom workbench: Track View, Flow Graph, Console, Script and diagnostics.
+    addDockWidget(Qt::BottomDockWidgetArea, m_trackViewDock);
+    addDockWidget(Qt::BottomDockWidgetArea, m_flowGraphDock);
+    addDockWidget(Qt::BottomDockWidgetArea, m_consoleDock);
+    addDockWidget(Qt::BottomDockWidgetArea, m_scriptEditorDock);
+    tabifyDockWidget(m_trackViewDock, m_flowGraphDock);
+    tabifyDockWidget(m_trackViewDock, m_consoleDock);
+    tabifyDockWidget(m_trackViewDock, m_scriptEditorDock);
+#if IRCRY_EDITOR_HAS_DIAGNOSTICS
+    if (m_diagnosticsDock) {
+        addDockWidget(Qt::BottomDockWidgetArea, m_diagnosticsDock);
+        tabifyDockWidget(m_trackViewDock, m_diagnosticsDock);
+    }
+#endif
+    tabifyDockWidget(m_trackViewDock, m_sandboxFeaturesDock);
+
+    // The feature catalogue is available from Window/View but does not displace
+    // production panels in the default workspace.
+    m_sandboxFeaturesDock->hide();
+    m_rollupInspectorDock->show();
+    m_assetBrowserDock->show();
+    m_trackViewDock->show();
+    m_assetBrowserDock->raise();
+    m_trackViewDock->raise();
+
+    // Match the supplied 1280x720 minimum-size layout: compact object palette,
+    // larger scene tree, narrow browser/property columns and a shallow timeline.
+    resizeDocks({m_createObjectsDock, m_outlinerDock}, {230, 520}, Qt::Vertical);
+    resizeDocks({m_createObjectsDock, m_outlinerDock}, {238, 238}, Qt::Horizontal);
+    resizeDocks({m_assetBrowserDock, m_rollupInspectorDock}, {270, 300}, Qt::Horizontal);
+    resizeDocks({m_trackViewDock}, {235}, Qt::Vertical);
+
 }
 
 void MainWindow::setupMenusAndToolbar() {
@@ -1202,6 +1334,10 @@ void MainWindow::setupMenusAndToolbar() {
     auto* fileMenu = bar->addMenu(QStringLiteral("&File"));
     auto* openProjectAction = fileMenu->addAction(QStringLiteral("Open Project (.eproj)..."), this, &MainWindow::onOpenProjectClicked);
     openProjectAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+O")));
+    auto* buildSettingsAction = fileMenu->addAction(QStringLiteral("Build Settings…"), this, [this]() {
+        if (m_rev6ToolsWidget) { m_rev6ToolsWidget->activateToolPage(QStringLiteral("Project / Recovery")); m_rev6ToolsWidget->showBuildSettings(); }
+    });
+    buildSettingsAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+B")));
     auto* newAction = fileMenu->addAction(QStringLiteral("&New Scene"), this, [this]() {
         if (m_undoStack != nullptr) m_undoStack->clear();
         m_sceneService.populateDefaultScene();
@@ -1215,10 +1351,10 @@ void MainWindow::setupMenusAndToolbar() {
     });
     newAction->setShortcut(QKeySequence::New);
 
-    auto* openAction = fileMenu->addAction(QStringLiteral("&Open Level (.crylevel)..."), this, &MainWindow::onOpenLevelClicked);
+    auto* openAction = fileMenu->addAction(QStringLiteral("&Open Level (.elevel)..."), this, &MainWindow::onOpenLevelClicked);
     openAction->setShortcut(QKeySequence::Open);
 
-    auto* saveAction = fileMenu->addAction(QStringLiteral("&Save Level (.crylevel)..."), this, &MainWindow::onSaveLevelClicked);
+    auto* saveAction = fileMenu->addAction(QStringLiteral("&Save Level (.elevel)..."), this, &MainWindow::onSaveLevelClicked);
     auto* exportGameAction = fileMenu->addAction(QStringLiteral("&Export Game..."), this, &MainWindow::onExportGameClicked);
     exportGameAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+E")));
     saveAction->setShortcut(QKeySequence::Save);
@@ -1239,6 +1375,19 @@ void MainWindow::setupMenusAndToolbar() {
         redoAction->setShortcut(QKeySequence::Redo);
         editMenu->addAction(redoAction);
     }
+    auto* undoHistoryAction = editMenu->addAction(QStringLiteral("Undo History..."), this, [this]() {
+        if (m_undoStack == nullptr) return;
+        auto* dialog = new QDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose, true);
+        dialog->setWindowTitle(QStringLiteral("Undo History"));
+        dialog->resize(340, 480);
+        auto* layout = new QVBoxLayout(dialog);
+        auto* view = new QUndoView(m_undoStack, dialog);
+        view->setEmptyLabel(QStringLiteral("No editor actions yet"));
+        layout->addWidget(view);
+        dialog->show();
+    });
+    undoHistoryAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+Z")));
     editMenu->addSeparator();
     auto* deleteAction = editMenu->addAction(
         QStringLiteral("&Delete Selected"),
@@ -1246,6 +1395,174 @@ void MainWindow::setupMenusAndToolbar() {
         &MainWindow::onDeleteSelectedRequested
     );
     deleteAction->setShortcut(QKeySequence::Delete);
+    editMenu->addSeparator();
+    auto* cutAction = editMenu->addAction(QStringLiteral("Cut Selected"), this, [this]() {
+        QString error;
+        if (!copySelectedEntitiesToClipboard(&error)) {
+            QMessageBox::warning(this, QStringLiteral("Cut Selection"), error);
+            return;
+        }
+        onDeleteSelectedRequested();
+    });
+    cutAction->setShortcut(QKeySequence::Cut);
+    auto* copyAction = editMenu->addAction(QStringLiteral("Copy Selected"), this, [this]() {
+        QString error;
+        if (!copySelectedEntitiesToClipboard(&error))
+            QMessageBox::warning(this, QStringLiteral("Copy Selection"), error);
+        else
+            statusBar()->showMessage(QStringLiteral("Copied %1 scene entities").arg(
+                static_cast<qulonglong>(m_entityClipboardEntityCount)), 4000);
+    });
+    // Clone is the legacy Sandbox Ctrl+C operation. Copy remains available in
+    // the Edit menu so text editors and the explicit scene command are not
+    // forced to share a conflicting global shortcut.
+    auto* pasteAction = editMenu->addAction(QStringLiteral("Paste Entities"), this, [this]() {
+        pasteEntitiesFromClipboard();
+    });
+    pasteAction->setShortcut(QKeySequence::Paste);
+    auto* duplicateAction = editMenu->addAction(QStringLiteral("Duplicate Selected"), this, [this]() {
+        duplicateSelectedEntities();
+    });
+    duplicateAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+D")));
+    auto* cloneAction = editMenu->addAction(QStringLiteral("Clone Selected"), this, [this]() {
+        duplicateSelectedEntities({3.0f, 0.0f, 3.0f});
+    });
+    cloneAction->setShortcut(QKeySequence::Copy);
+    editMenu->addSeparator();
+    auto* holdAction = editMenu->addAction(QStringLiteral("Hold Scene"), this, [this]() {
+        bool hold2D = false;
+#if IRCRY_EDITOR_ENABLE_2D_SCENE_EDITOR
+        hold2D = m_viewportModeTabs != nullptr && m_viewport2D != nullptr &&
+                 m_viewportModeTabs->currentWidget() == m_viewport2D;
+#endif
+        const QString suffix = hold2D ? QStringLiteral(".tscn") : QStringLiteral(".elevel");
+        auto* holdFile = new QTemporaryFile(
+            QDir::tempPath() + QStringLiteral("/irrcry_hold_XXXXXX") + suffix, this);
+        holdFile->setAutoRemove(true);
+        if (!holdFile->open()) {
+            QMessageBox::warning(this, QStringLiteral("Hold Scene"),
+                QStringLiteral("Could not create a temporary scene snapshot: %1").arg(holdFile->errorString()));
+            delete holdFile;
+            return;
+        }
+        const QString path = holdFile->fileName();
+        holdFile->close();
+        std::string error;
+        bool saved = false;
+#if IRCRY_EDITOR_ENABLE_2D_SCENE_EDITOR
+        if (hold2D) saved = m_sceneService.scene2D().saveTscnToFile(path.toUtf8().toStdString(), {}, &error);
+        else
+#endif
+            saved = m_sceneService.saveLevelToFile(path.toUtf8().toStdString(), &error);
+        if (!saved) {
+            QMessageBox::warning(this, QStringLiteral("Hold Scene"), QString::fromStdString(error));
+            delete holdFile;
+            return;
+        }
+        if (m_holdSnapshotFile != nullptr) delete m_holdSnapshotFile;
+        m_holdSnapshotFile = holdFile;
+        m_holdSnapshotIs2D = hold2D;
+        statusBar()->showMessage(hold2D
+            ? QStringLiteral("2D scene held for this editor session")
+            : QStringLiteral("3D scene held for this editor session"), 5000);
+    });
+    holdAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+H")));
+    auto* fetchAction = editMenu->addAction(QStringLiteral("Fetch Held Scene"), this, [this]() {
+        if (m_holdSnapshotFile == nullptr || !QFileInfo::exists(m_holdSnapshotFile->fileName())) {
+            QMessageBox::information(this, QStringLiteral("Fetch Held Scene"),
+                QStringLiteral("No held scene exists in this editor session."));
+            return;
+        }
+        const QString sceneKind = m_holdSnapshotIs2D ? QStringLiteral("2D") : QStringLiteral("3D");
+        if (QMessageBox::question(this, QStringLiteral("Fetch Held Scene"),
+                QStringLiteral("Replace the current %1 scene with the held snapshot? Current undo history will be cleared.").arg(sceneKind),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+        if (m_graphEditorWidget != nullptr) m_graphEditorWidget->stopSimulation();
+        std::string error;
+        bool loaded = false;
+        if (m_holdSnapshotIs2D) {
+#if IRCRY_EDITOR_ENABLE_2D_SCENE_EDITOR
+            m_sceneService.scene2D().clear();
+            const auto rootNode = m_sceneService.scene2D().instantiateTscnFromFile(
+                m_holdSnapshotFile->fileName().toUtf8().toStdString(), {}, {}, &error);
+            loaded = rootNode.isValid();
+            if (loaded) {
+                if (m_scene2DWidget != nullptr) {
+                    m_scene2DWidget->rebuildTree();
+                    m_scene2DWidget->setSelectedNode2D(rootNode);
+                }
+                if (m_viewport2D != nullptr) m_viewport2D->update();
+                if (m_viewportModeTabs != nullptr && m_viewport2D != nullptr)
+                    m_viewportModeTabs->setCurrentWidget(m_viewport2D);
+            }
+#else
+            error = "The 2D scene editor is disabled in this build.";
+#endif
+        } else {
+            loaded = m_sceneService.loadLevelFromFile(m_holdSnapshotFile->fileName().toUtf8().toStdString(), &error);
+            if (loaded) {
+                onSceneInitialized();
+                if (m_viewportModeTabs != nullptr && m_viewport != nullptr)
+                    m_viewportModeTabs->setCurrentWidget(m_viewport);
+            }
+        }
+        if (!loaded) {
+            QMessageBox::warning(this, QStringLiteral("Fetch Held Scene"), QString::fromStdString(error));
+            return;
+        }
+        if (m_undoStack != nullptr) m_undoStack->clear();
+        statusBar()->showMessage(QStringLiteral("Held %1 scene restored").arg(sceneKind), 5000);
+    });
+    fetchAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+F")));
+
+    editMenu->addSeparator();
+    auto* selectAllAction = editMenu->addAction(QStringLiteral("Select &All"), this, [this]() {
+        if (m_outlinerWidget != nullptr) m_outlinerWidget->selectAllEntities();
+    });
+    selectAllAction->setShortcut(QKeySequence::SelectAll);
+    auto* selectNoneAction = editMenu->addAction(QStringLiteral("Select &None"), this, [this]() {
+        if (m_outlinerWidget != nullptr) m_outlinerWidget->selectNoEntities();
+    });
+    selectNoneAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+A")));
+    auto* invertSelectionAction = editMenu->addAction(QStringLiteral("Invert Selection"), this, [this]() {
+        if (m_outlinerWidget != nullptr) m_outlinerWidget->invertEntitySelection();
+    });
+    invertSelectionAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+I")));
+
+    auto selectedSceneEntities = [this]() {
+        std::vector<core::EntityId> ids = m_outlinerWidget != nullptr
+            ? m_outlinerWidget->selectedEntities() : std::vector<core::EntityId>{};
+        if (ids.empty() && m_selectedEntity.isValid()) ids.push_back(m_selectedEntity);
+        return ids;
+    };
+    auto pushVisibilityBatch = [this](const std::vector<core::EntityId>& ids, bool visible, const QString& label) {
+        if (m_undoStack == nullptr || ids.empty()) return;
+        std::vector<std::pair<core::EntityId, bool>> changes;
+        changes.reserve(ids.size());
+        for (const auto id : ids) {
+            const auto record = m_sceneService.getEntity(id);
+            if (record && record->visible != visible) changes.emplace_back(id, record->visible);
+        }
+        if (changes.empty()) return;
+        m_undoStack->beginMacro(label);
+        for (const auto& [id, oldVisible] : changes) {
+            m_undoStack->push(new SetEntityVisibleCommand(
+                &m_sceneService, id, oldVisible, visible,
+                [this](core::EntityId changedId) { onEntityMutated(changedId); },
+                m_projectDeltaSink));
+        }
+        m_undoStack->endMacro();
+    };
+    auto* hideSelectionAction = editMenu->addAction(QStringLiteral("Hide Selection"), this, [selectedSceneEntities, pushVisibilityBatch]() {
+        pushVisibilityBatch(selectedSceneEntities(), false, QStringLiteral("Hide Selection"));
+    });
+    hideSelectionAction->setShortcut(QKeySequence(QStringLiteral("H")));
+    auto* unhideAllAction = editMenu->addAction(QStringLiteral("Unhide All"), this, [this, pushVisibilityBatch]() {
+        std::vector<core::EntityId> ids;
+        for (const auto& entity : m_sceneService.entities()) ids.push_back(entity.id);
+        pushVisibilityBatch(ids, true, QStringLiteral("Unhide All"));
+    });
+    unhideAllAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+H")));
 
     // --- View & Workspaces Menu ---
     auto* viewMenu = bar->addMenu(QStringLiteral("&View"));
@@ -1254,22 +1571,22 @@ void MainWindow::setupMenusAndToolbar() {
         QAction* action = dock->toggleViewAction();
         const QString objectName = dock->objectName();
         const QHash<QString, QString> dockIcons{
-            {QStringLiteral("CreateObjectsDock"), QStringLiteral("viewport_2d3d")},
-            {QStringLiteral("SceneOutlinerDock"), QStringLiteral("ecs_entity")},
+            {QStringLiteral("CreateObjectsDock"), QStringLiteral("select_cursor")},
+            {QStringLiteral("SceneOutlinerDock"), QStringLiteral("mesh_cube")},
             {QStringLiteral("Scene2DDock"), QStringLiteral("sprite_atlas")},
-            {QStringLiteral("RollupInspectorDock"), QStringLiteral("graph_class")},
-            {QStringLiteral("TerrainEnvDock"), QStringLiteral("terrain_sculpt")},
+            {QStringLiteral("RollupInspectorDock"), QStringLiteral("flow_graph")},
+            {QStringLiteral("TerrainEnvDock"), QStringLiteral("terrain")},
             {QStringLiteral("UnityToolsDock"), QStringLiteral("ik_animation")},
-            {QStringLiteral("PhysicsInspectorDock"), QStringLiteral("jolt_rigidbody")},
-            {QStringLiteral("Rev6ToolsDock"), QStringLiteral("shader_node")},
-            {QStringLiteral("WorldToolsDock"), QStringLiteral("spline")},
+            {QStringLiteral("PhysicsInspectorDock"), QStringLiteral("collision_volume")},
+            {QStringLiteral("Rev6ToolsDock"), QStringLiteral("material_graph")},
+            {QStringLiteral("WorldToolsDock"), QStringLiteral("rotate_gizmo")},
             {QStringLiteral("DiagnosticsDock"), QStringLiteral("fps_profiler")},
-            {QStringLiteral("PrefabEditorDock"), QStringLiteral("prefab_override")},
+            {QStringLiteral("PrefabEditorDock"), QStringLiteral("prefab_asset")},
             {QStringLiteral("ConsoleDock"), QStringLiteral("job_threads")},
-            {QStringLiteral("FlowGraphDock"), QStringLiteral("graph_class")},
-            {QStringLiteral("ScriptEditorDock"), QStringLiteral("lua")},
-            {QStringLiteral("TrackViewDock"), QStringLiteral("timeline")},
-            {QStringLiteral("AssetBrowserDock"), QStringLiteral("project_eproj")}
+            {QStringLiteral("FlowGraphDock"), QStringLiteral("flow_graph")},
+            {QStringLiteral("ScriptEditorDock"), QStringLiteral("script_code")},
+            {QStringLiteral("TrackViewDock"), QStringLiteral("time_ruler")},
+            {QStringLiteral("AssetBrowserDock"), QStringLiteral("project_file")}
         };
         const auto it = dockIcons.constFind(objectName);
         if (it != dockIcons.cend()) action->setIcon(icons::get(it.value()));
@@ -1299,11 +1616,33 @@ void MainWindow::setupMenusAndToolbar() {
     addDockToggle(m_scriptEditorDock);
     addDockToggle(m_trackViewDock);
     addDockToggle(m_assetBrowserDock);
+    addDockToggle(m_sandboxFeaturesDock);
     viewMenu->addSeparator();
 
     auto* workspaceMenu = viewMenu->addMenu(QStringLiteral("&Workspaces"));
-    workspaceMenu->addAction(QStringLiteral("Save Current Layout"), this, &MainWindow::saveWorkspaceLayout);
+    workspaceMenu->addAction(QStringLiteral("Save Layout As…"), this, &MainWindow::saveWorkspaceLayout);
+    workspaceMenu->addAction(QStringLiteral("Load Layout…"), this, &MainWindow::loadWorkspaceLayout);
+    workspaceMenu->addAction(QStringLiteral("Rename Layout…"), this, &MainWindow::renameWorkspaceLayout);
+    workspaceMenu->addAction(QStringLiteral("Delete Layout…"), this, &MainWindow::deleteWorkspaceLayout);
+    workspaceMenu->addSeparator();
     workspaceMenu->addAction(QStringLiteral("Reset Default Workspace"), this, &MainWindow::resetDefaultLayout);
+
+    auto* skinMenu = viewMenu->addMenu(QStringLiteral("Editor Skin"));
+    auto* skinGroup = new QActionGroup(skinMenu);
+    skinGroup->setExclusive(true);
+    const QStringList skinNames{QStringLiteral("System"), QStringLiteral("Dark"), QStringLiteral("Light")};
+    QSettings skinSettings;
+    skinSettings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    const QString savedSkin = skinSettings.value(QStringLiteral("skin"), QStringLiteral("Dark")).toString();
+    skinSettings.endGroup();
+    for (const QString& skin : skinNames) {
+        auto* action = skinMenu->addAction(skin);
+        action->setCheckable(true);
+        action->setChecked(skin.compare(savedSkin, Qt::CaseInsensitive) == 0);
+        skinGroup->addAction(action);
+        connect(action, &QAction::triggered, this, [this, skin]() { applyEditorSkin(skin); });
+    }
+    applyEditorSkin(savedSkin);
 
     // --- Viewport Menu ---
     auto* viewportMenu = bar->addMenu(QStringLiteral("View&port"));
@@ -1360,47 +1699,372 @@ void MainWindow::setupMenusAndToolbar() {
         ? viewportMenu->addAction(QStringLiteral("Reset Camera"), m_viewport, &IrrViewportWidget::resetCamera)
         : viewportMenu->addAction(QStringLiteral("Reset Camera"));
 
-    // --- Tools / Extension Manager ---
-    auto* toolsMenu = bar->addMenu(QStringLiteral("&Tools"));
-    auto* createAssetAction = toolsMenu->addAction(QStringLiteral("Create / Import Asset…"));
-    createAssetAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+A")));
-    connect(createAssetAction, &QAction::triggered, this, &MainWindow::showAssetCreator);
-    toolsMenu->addAction(QStringLiteral("Asset Import / Properties Studio…"), this, &MainWindow::showAssetWorkbench);
-    toolsMenu->addSeparator();
-    auto* pluginManagerAction = toolsMenu->addAction(QStringLiteral("Editor Extensions & Asset Databases…"), this, &MainWindow::showPluginManager);
-    pluginManagerAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+P")));
+    // --- Build / Play / Debug menus from the reference UI ---
+    auto* buildMenu = bar->addMenu(QStringLiteral("&Build"));
+    buildMenu->addAction(buildSettingsAction);
+    buildMenu->addAction(exportGameAction);
 
-    // Independent tool-window launcher. These windows open separately from the dock layout.
-    auto* windowMenu = bar->addMenu(QStringLiteral("&Window"));
-    auto addToolWindowAction = [windowMenu](const QString& label, QDockWidget* dock) {
-        if (!dock) return;
-        QAction* action = windowMenu->addAction(dock->windowIcon(), label);
-        action->setToolTip(label);
-        QObject::connect(action, &QAction::triggered, dock, [dock]() {
-            dock->show(); dock->raise(); dock->activateWindow();
-        });
-    };
-    addToolWindowAction(QStringLiteral("Level Events"), m_eventDock);
-    addToolWindowAction(QStringLiteral("Flow Graph Editor"), m_flowGraphDock);
-    addToolWindowAction(QStringLiteral("Material / Shader / Runtime UI"), m_rev6ToolsDock);
-    addToolWindowAction(QStringLiteral("TrackView / Animation Timeline"), m_trackViewDock);
-    addToolWindowAction(QStringLiteral("Script Editor"), m_scriptEditorDock);
-#if IRCRY_EDITOR_ENABLE_2D_SCENE_EDITOR
-    addToolWindowAction(QStringLiteral("2D Scene / TileMap"), m_scene2DDock);
-#endif
-    addToolWindowAction(QStringLiteral("Unity Workflow / Animator"), m_unityToolsDock);
-    addToolWindowAction(QStringLiteral("Physics Inspector"), m_physicsInspectorDock);
-#if IRCRY_EDITOR_HAS_WORLD_TOOLS
-    addToolWindowAction(QStringLiteral("World Authoring / Terrain / Foliage"), m_worldToolsDock);
-#endif
+    auto* playMenu = bar->addMenu(QStringLiteral("&Play"));
+    auto* debugMenu = bar->addMenu(QStringLiteral("&Debug"));
+    if (m_physicsDebugDrawAction) debugMenu->addAction(m_physicsDebugDrawAction);
+    if (m_consoleDock) debugMenu->addAction(m_consoleDock->toggleViewAction());
 #if IRCRY_EDITOR_HAS_DIAGNOSTICS
-    addToolWindowAction(QStringLiteral("Profiler / Frame Debugger / Diagnostics"), m_diagnosticsDock);
+    if (m_diagnosticsDock) debugMenu->addAction(m_diagnosticsDock->toggleViewAction());
 #endif
-    windowMenu->addAction(QStringLiteral("Create / Import Asset…"), this, &MainWindow::showAssetCreator);
-    windowMenu->addAction(QStringLiteral("Asset Import / Properties Studio"), this, &MainWindow::showAssetWorkbench);
+    if (m_flowGraphDock) debugMenu->addAction(m_flowGraphDock->toggleViewAction());
+
+    // --- Individual editor tools (one canonical QAction per tool ID) ---
+    auto* toolsMenu = bar->addMenu(QStringLiteral("&Tools"));
+    auto* windowMenu = bar->addMenu(QStringLiteral("&Window"));
+
+    auto registerToolAction = [this, toolsMenu, windowMenu](const QString& id, QAction* action,
+                                                             bool addToWindowMenu) -> QAction* {
+        if (id.isEmpty() || action == nullptr) return nullptr;
+        if (m_toolActions.contains(id)) {
+            // Duplicate IDs are programming errors: keep the original action and never
+            // create a second command with ambiguous shortcut/activation semantics.
+            core::Logger::instance().error(QStringLiteral("Duplicate editor tool QAction ID: %1").arg(id).toStdString());
+            action->deleteLater();
+            return m_toolActions.value(id);
+        }
+        action->setObjectName(QStringLiteral("tool.%1").arg(id));
+        action->setData(id);
+        action->setShortcutContext(Qt::WindowShortcut);
+        m_toolActions.insert(id, action);
+        toolsMenu->addAction(action);
+        if (addToWindowMenu) windowMenu->addAction(action);
+        return action;
+    };
+
+    auto addToolAction = [this, &registerToolAction](const QString& id, const QString& label,
+                                                    const QString& iconName,
+                                                    std::function<void()> handler,
+                                                    bool addToWindowMenu = false) -> QAction* {
+        auto* action = new QAction(icons::get(iconName), label, this);
+        action->setText(label);
+        action->setToolTip(label);
+        QAction* canonical = registerToolAction(id, action, addToWindowMenu);
+        if (canonical != action) return canonical;
+        connect(action, &QAction::triggered, this, [handler = std::move(handler)]() {
+            if (handler) handler();
+        });
+        return action;
+    };
+
+    auto showDock = [](QDockWidget* dock) {
+        if (dock == nullptr) return;
+        dock->show();
+        dock->raise();
+        dock->activateWindow();
+    };
+    auto addDockTool = [this, &addToolAction, &showDock](const QString& id, const QString& label,
+                                                        const QString& iconName, QDockWidget* dock,
+                                                        std::function<void()> activate = {}) -> QAction* {
+        return addToolAction(id, label, iconName, [dock, activate = std::move(activate), showDock]() {
+            showDock(dock);
+            if (activate) activate();
+        }, true);
+    };
+
+    toolsMenu->addSection(QStringLiteral("Scene & Objects"));
+    // The creation palette owns the actual QAction objects; these are also the
+    // default actions of the icon buttons inside Create Objects.
+    if (m_createObjectsWidget != nullptr) {
+        const auto creationActions = m_createObjectsWidget->findChildren<QAction*>();
+        for (QAction* action : creationActions) {
+            if (action == nullptr || !action->objectName().startsWith(QStringLiteral("tool.create."))) continue;
+            const QString id = action->objectName().mid(QStringLiteral("tool.").size());
+            action->setToolTip(QStringLiteral("Create %1").arg(action->text()));
+            registerToolAction(id, action, false);
+        }
+    }
+    addDockTool(QStringLiteral("scene.create_objects"), QStringLiteral("Create Objects Palette"),
+                QStringLiteral("select_cursor"), m_createObjectsDock);
+    addDockTool(QStringLiteral("scene.outliner"), QStringLiteral("Scene Explorer / Outliner"),
+                QStringLiteral("mesh_cube"), m_outlinerDock);
+    addDockTool(QStringLiteral("scene.inspector"), QStringLiteral("Entity Inspector / Properties"),
+                QStringLiteral("flow_graph"), m_rollupInspectorDock);
+    addDockTool(QStringLiteral("scene.asset_browser"), QStringLiteral("Asset Browser"),
+                QStringLiteral("project_file"), m_assetBrowserDock);
+    addToolAction(QStringLiteral("asset.create_import"), QStringLiteral("Create / Import Asset…"),
+                  QStringLiteral("sprite_atlas"), [this]() { showAssetCreator(); }, true);
+    addToolAction(QStringLiteral("asset.import_workbench"), QStringLiteral("Asset Import / Properties Workbench…"),
+                  QStringLiteral("cmake_build"), [this]() { showAssetWorkbench(); }, true);
+#if IRCRY_EDITOR_HAS_AUTHORING
+    addDockTool(QStringLiteral("authoring.advanced_suite"), QStringLiteral("Advanced Authoring Suite (Designer / AI / Character / ACE)"),
+                QStringLiteral("material_graph"), m_authoringSuiteDock);
+#endif
+    addToolAction(QStringLiteral("plugins.manager"), QStringLiteral("Editor Plugin & Asset Database Manager…"),
+                  QStringLiteral("refresh"), [this]() { showPluginManager(); }, true);
+    toolsMenu->addSeparator();
+    toolsMenu->addAction(QStringLiteral("Customize Quick Access Bar…"), this, &MainWindow::customizeQuickAccessBar);
+    toolsMenu->addAction(QStringLiteral("Customize Keyboard Shortcuts…"), this, &MainWindow::customizeKeyboard);
+    toolsMenu->addAction(QStringLiteral("Import Shortcut Profile…"), this, &MainWindow::importShortcutProfile);
+    toolsMenu->addAction(QStringLiteral("Export Shortcut Profile…"), this, &MainWindow::exportShortcutProfile);
+    toolsMenu->addAction(QStringLiteral("Configure Toolbox Macros…"), this, &MainWindow::configureToolboxMacros);
+
+    toolsMenu->addSection(QStringLiteral("Viewport & Transform"));
+    auto registerExisting = [&registerToolAction](const QString& id, QAction* action, bool inWindow = false) {
+        if (action == nullptr) return;
+        action->setToolTip(action->toolTip().isEmpty() ? action->text() : action->toolTip());
+        registerToolAction(id, action, inWindow);
+    };
+    registerExisting(QStringLiteral("viewport.grid"), m_gridAction);
+    registerExisting(QStringLiteral("viewport.physics_debug_draw"), m_physicsDebugDrawAction);
+    registerExisting(QStringLiteral("viewport.quad_view"), m_multiViewAction);
+    registerExisting(QStringLiteral("viewport.demo_spin"), m_demoSpinAction);
+    registerExisting(QStringLiteral("viewport.grid_snap"), m_gridSnapAction);
+    registerExisting(QStringLiteral("viewport.angle_snap"), m_angleSnapAction);
+    registerExisting(QStringLiteral("viewport.focus_selected"), focusAction);
+    registerExisting(QStringLiteral("viewport.reset_camera"), resetCamAction);
+
+    toolsMenu->addSection(QStringLiteral("2D Scene & Tilemap Tools"));
+#if IRCRY_EDITOR_ENABLE_2D_SCENE_EDITOR
+    addDockTool(QStringLiteral("scene2d.editor"), QStringLiteral("2D Scene Editor / Node Inspector"),
+                QStringLiteral("sprite_atlas"), m_scene2DDock);
+    struct Tool2DAction { const char* id; const char* label; Viewport2DTool mode; const char* icon; };
+    static constexpr Tool2DAction tools2D[] = {
+        {"scene2d.select_drag", "2D Select / Drag", Viewport2DTool::SelectAndDrag, "viewport_2d3d"},
+        {"scene2d.paint_grass", "Tile Paint: Grass Auto-Tile", Viewport2DTool::PaintGrassAutoTile, "sprite_atlas"},
+        {"scene2d.paint_one_way", "Tile Paint: One-Way Platform", Viewport2DTool::PaintOneWayPlatform, "box2d_box"},
+        {"scene2d.paint_solid", "Tile Paint: Solid Stone", Viewport2DTool::PaintSolidStone, "terrain_sculpt"},
+        {"scene2d.paint_hazard", "Tile Paint: Hazard Lava", Viewport2DTool::PaintHazardLava, "decal"},
+        {"scene2d.erase_tile", "Tile Eraser", Viewport2DTool::EraseTile, "delta_journal"},
+        {"scene2d.nav_path_test", "Navigation 2D A* Path Test", Viewport2DTool::TestNavPath, "navmesh"}
+    };
+    auto* scene2DToolGroup = new QActionGroup(this);
+    scene2DToolGroup->setExclusive(true);
+    for (const auto& entry : tools2D) {
+        auto* action = addToolAction(QString::fromLatin1(entry.id), QString::fromLatin1(entry.label),
+                                     QString::fromLatin1(entry.icon), [this, mode = entry.mode]() {
+            if (m_scene2DDock != nullptr) { m_scene2DDock->show(); m_scene2DDock->raise(); }
+            if (m_scene2DWidget != nullptr) m_scene2DWidget->setActiveTool(mode);
+        });
+        if (action != nullptr) {
+            action->setCheckable(true);
+            scene2DToolGroup->addAction(action);
+            if (entry.mode == Viewport2DTool::SelectAndDrag) action->setChecked(true);
+        }
+    }
+#endif
+
+    toolsMenu->addSection(QStringLiteral("Terrain & World Authoring"));
+    addDockTool(QStringLiteral("terrain.heightfield_sculpt"), QStringLiteral("Terrain Sculpt / Heightfield"),
+                QStringLiteral("terrain"), m_terrainEnvDock, [this]() {
+        if (m_terrainEnvWidget) m_terrainEnvWidget->activateToolPage(QStringLiteral("Terrain"));
+    });
+    addDockTool(QStringLiteral("terrain.environment_time_of_day"), QStringLiteral("Environment / Time of Day / Fog / Wind"),
+                QStringLiteral("terrain"), m_terrainEnvDock, [this]() {
+        if (m_terrainEnvWidget) m_terrainEnvWidget->activateToolPage(QStringLiteral("Environment"));
+    });
+    addDockTool(QStringLiteral("terrain.performance_cvars"), QStringLiteral("Terrain Performance / Engine CVars"),
+                QStringLiteral("fps_profiler"), m_terrainEnvDock, [this]() {
+        if (m_terrainEnvWidget) m_terrainEnvWidget->activateToolPage(QStringLiteral("Profiler / CVars"));
+    });
+#if IRCRY_EDITOR_HAS_WORLD_TOOLS
+    addDockTool(QStringLiteral("world.foliage_scatter"), QStringLiteral("Foliage Scatter Tool"),
+                QStringLiteral("sprite_atlas"), m_worldToolsDock, [this]() {
+        if (m_worldToolsWidget) m_worldToolsWidget->focusTool(QStringLiteral("world.scatterFoliage"));
+    });
+    addDockTool(QStringLiteral("world.prop_scatter"), QStringLiteral("Prop Scatter Tool"),
+                QStringLiteral("wireframe_mesh"), m_worldToolsDock, [this]() {
+        if (m_worldToolsWidget) m_worldToolsWidget->focusTool(QStringLiteral("world.scatterProps"));
+    });
+    addDockTool(QStringLiteral("world.terrain_brush"), QStringLiteral("World Terrain / Splat Brush"),
+                QStringLiteral("terrain"), m_worldToolsDock, [this]() {
+        if (m_worldToolsWidget) m_worldToolsWidget->focusTool(QStringLiteral("world.applyTerrain"));
+    });
+    addDockTool(QStringLiteral("world.spline_placement"), QStringLiteral("Spline / Road / River / Fence Placement"),
+                QStringLiteral("rotate_gizmo"), m_worldToolsDock, [this]() {
+        if (m_worldToolsWidget) m_worldToolsWidget->focusTool(QStringLiteral("world.placeSpline"));
+    });
+    addDockTool(QStringLiteral("world.surface_decal"), QStringLiteral("Surface Decal Placement"),
+                QStringLiteral("decal"), m_worldToolsDock, [this]() {
+        if (m_worldToolsWidget) m_worldToolsWidget->focusTool(QStringLiteral("world.placeDecal"));
+    });
+#endif
+
+    toolsMenu->addSection(QStringLiteral("Physics & Prefabs"));
+    addDockTool(QStringLiteral("physics.rigid_body"), QStringLiteral("Rigid Body / Collider Inspector"),
+                QStringLiteral("collision_volume"), m_physicsInspectorDock, [this]() {
+        if (m_physicsInspectorWidget) m_physicsInspectorWidget->focusTool(QStringLiteral("physics.rigidBody"));
+    });
+    addDockTool(QStringLiteral("physics.debug_queries"), QStringLiteral("Physics Debug Draw / Raycast Queries"),
+                QStringLiteral("box2d_box"), m_physicsInspectorDock, [this]() {
+        if (m_physicsInspectorWidget) m_physicsInspectorWidget->focusTool(QStringLiteral("physics.debugQueries"));
+    });
+    addDockTool(QStringLiteral("physics.solver_telemetry"), QStringLiteral("Physics Solver Telemetry / Benchmarks"),
+                QStringLiteral("fps_profiler"), m_physicsInspectorDock, [this]() {
+        if (m_physicsInspectorWidget) m_physicsInspectorWidget->focusTool(QStringLiteral("physics.telemetry"));
+    });
 #if IRCRY_EDITOR_HAS_PREFABS
-    addToolWindowAction(QStringLiteral("Prefab Editor"), m_prefabEditorDock);
+    addDockTool(QStringLiteral("prefab.asset_editor"), QStringLiteral("Prefab Asset Editor"),
+                QStringLiteral("prefab_asset"), m_prefabEditorDock, [this]() {
+        if (m_prefabEditorWidget) m_prefabEditorWidget->focusTool(QStringLiteral("prefab.asset"));
+    });
+    addDockTool(QStringLiteral("prefab.hierarchy"), QStringLiteral("Prefab Hierarchy Editor"),
+                QStringLiteral("mesh_cube"), m_prefabEditorDock, [this]() {
+        if (m_prefabEditorWidget) m_prefabEditorWidget->focusTool(QStringLiteral("prefab.hierarchy"));
+    });
+    addDockTool(QStringLiteral("prefab.property_overrides"), QStringLiteral("Prefab Property Overrides"),
+                QStringLiteral("flow_graph"), m_prefabEditorDock, [this]() {
+        if (m_prefabEditorWidget) m_prefabEditorWidget->focusTool(QStringLiteral("prefab.override"));
+    });
+    addDockTool(QStringLiteral("prefab.nested_instances"), QStringLiteral("Nested Prefab Instances"),
+                QStringLiteral("prefab_asset"), m_prefabEditorDock, [this]() {
+        if (m_prefabEditorWidget) m_prefabEditorWidget->focusTool(QStringLiteral("prefab.nested"));
+    });
+    addDockTool(QStringLiteral("prefab.validation"), QStringLiteral("Prefab Inheritance Validator"),
+                QStringLiteral("crash_reporter"), m_prefabEditorDock, [this]() {
+        if (m_prefabEditorWidget) m_prefabEditorWidget->focusTool(QStringLiteral("prefab.validate"));
+    });
 #endif
+
+    toolsMenu->addSection(QStringLiteral("Graph, Events, Scripting & Animation"));
+    addDockTool(QStringLiteral("events.level_event_editor"), QStringLiteral("Level Event Editor"),
+                QStringLiteral("event_trigger"), m_eventDock);
+    addDockTool(QStringLiteral("graph.flow_editor"), QStringLiteral("Flow Graph / Node Editor"),
+                QStringLiteral("flow_graph"), m_flowGraphDock);
+    addDockTool(QStringLiteral("script.node2d_editor"), QStringLiteral("2D Script Editor"),
+                QStringLiteral("script_code"), m_scriptEditorDock, [this]() {
+        if (m_scriptEditorWidget) m_scriptEditorWidget->focusTool(QStringLiteral("script.node2dEditor"));
+    });
+    addDockTool(QStringLiteral("script.eclass_codegen"), QStringLiteral(".eclass Class Graph / Lua & C++ Code Generation"),
+                QStringLiteral("flow_graph"), m_scriptEditorDock, [this]() {
+        if (m_scriptEditorWidget) m_scriptEditorWidget->focusTool(QStringLiteral("script.eclass"));
+    });
+    addDockTool(QStringLiteral("animation.track_view"), QStringLiteral("Animation TrackView / Sequencer"),
+                QStringLiteral("time_ruler"), m_trackViewDock);
+    addDockTool(QStringLiteral("console.log_console"), QStringLiteral("Log / Command Console"),
+                QStringLiteral("job_threads"), m_consoleDock);
+
+    toolsMenu->addSection(QStringLiteral("Shaders, Materials, Input & Runtime UI"));
+    addDockTool(QStringLiteral("shader.language_editor"), QStringLiteral("Shader Language Editor / Compiler"),
+                QStringLiteral("material_graph"), m_rev6ToolsDock, [this]() {
+        if (m_rev6ToolsWidget) m_rev6ToolsWidget->activateToolPage(QStringLiteral("Shader Language"));
+    });
+    addDockTool(QStringLiteral("material.graph_editor"), QStringLiteral("Material Graph Editor / Compiler"),
+                QStringLiteral("material_graph"), m_rev6ToolsDock, [this]() {
+        if (m_rev6ToolsWidget) m_rev6ToolsWidget->activateToolPage(QStringLiteral("Material Graph"));
+    });
+    addDockTool(QStringLiteral("input.action_map_editor"), QStringLiteral("Input Action Map Editor"),
+                QStringLiteral("job_threads"), m_rev6ToolsDock, [this]() {
+        if (m_rev6ToolsWidget) m_rev6ToolsWidget->activateToolPage(QStringLiteral("Input Actions"));
+    });
+    addDockTool(QStringLiteral("ui.runtime_designer"), QStringLiteral("Runtime UI Designer"),
+                QStringLiteral("sprite_2d"), m_rev6ToolsDock, [this]() {
+        if (m_rev6ToolsWidget) m_rev6ToolsWidget->activateToolPage(QStringLiteral("Runtime UI Designer"));
+    });
+    addDockTool(QStringLiteral("project.manager_recovery"), QStringLiteral("Project Manager / Autosave / Recovery"),
+                QStringLiteral("project_file"), m_rev6ToolsDock, [this]() {
+        if (m_rev6ToolsWidget) m_rev6ToolsWidget->activateToolPage(QStringLiteral("Project / Recovery"));
+    });
+
+    toolsMenu->addSection(QStringLiteral("Workflow / Build Tools"));
+    addDockTool(QStringLiteral("workflow.package_manager"), QStringLiteral("Package Manager / Addressables"),
+                QStringLiteral("refresh"), m_unityToolsDock, [this]() {
+        if (m_unityToolsWidget) m_unityToolsWidget->activateToolPage(QStringLiteral("UPM & Addressables"));
+    });
+    addDockTool(QStringLiteral("workflow.scriptable_objects"), QStringLiteral("ScriptableObject Data Assets"),
+                QStringLiteral("project_file"), m_unityToolsDock, [this]() {
+        if (m_unityToolsWidget) m_unityToolsWidget->focusTool(QStringLiteral("unity.scriptableObjects"));
+    });
+    addDockTool(QStringLiteral("workflow.prefab_variants"), QStringLiteral("Prefab Variants / Overrides"),
+                QStringLiteral("prefab_asset"), m_unityToolsDock, [this]() {
+        if (m_unityToolsWidget) m_unityToolsWidget->focusTool(QStringLiteral("unity.prefabVariants"));
+    });
+    addDockTool(QStringLiteral("workflow.animator_controller"), QStringLiteral("Animator Controller / State Machine"),
+                QStringLiteral("ik_animation"), m_unityToolsDock, [this]() {
+        if (m_unityToolsWidget) m_unityToolsWidget->focusTool(QStringLiteral("unity.animator"));
+    });
+    addDockTool(QStringLiteral("workflow.coroutine_scheduler"), QStringLiteral("Coroutine Scheduler"),
+                QStringLiteral("job_threads"), m_unityToolsDock, [this]() {
+        if (m_unityToolsWidget) m_unityToolsWidget->focusTool(QStringLiteral("unity.coroutines"));
+    });
+    addDockTool(QStringLiteral("workflow.play_mode"), QStringLiteral("Fast Play Mode Settings"),
+                QStringLiteral("play"), m_unityToolsDock, [this]() {
+        if (m_unityToolsWidget) m_unityToolsWidget->focusTool(QStringLiteral("unity.playMode"));
+    });
+    addDockTool(QStringLiteral("workflow.build_profiles"), QStringLiteral("Build Profiles / Target Platform"),
+                QStringLiteral("cmake_build"), m_unityToolsDock, [this]() {
+        if (m_unityToolsWidget) m_unityToolsWidget->focusTool(QStringLiteral("unity.buildProfile"));
+    });
+
+#if IRCRY_EDITOR_HAS_DIAGNOSTICS
+    toolsMenu->addSection(QStringLiteral("Diagnostics & Performance"));
+    addDockTool(QStringLiteral("diagnostics.profiler"), QStringLiteral("Live Profiler / Frame Pacing"),
+                QStringLiteral("fps_profiler"), m_diagnosticsDock, [this]() {
+        if (m_diagnosticsWidget) m_diagnosticsWidget->activateToolPage(QStringLiteral("Profiler"));
+    });
+    addDockTool(QStringLiteral("diagnostics.frame_debugger"), QStringLiteral("Pass-by-Pass Frame Debugger"),
+                QStringLiteral("frame_debugger"), m_diagnosticsDock, [this]() {
+        if (m_diagnosticsWidget) m_diagnosticsWidget->activateToolPage(QStringLiteral("Frame Debugger"));
+    });
+    addDockTool(QStringLiteral("diagnostics.crash_reports"), QStringLiteral("Crash Reports / Recovery Logs"),
+                QStringLiteral("crash_reporter"), m_diagnosticsDock, [this]() {
+        if (m_diagnosticsWidget) m_diagnosticsWidget->activateToolPage(QStringLiteral("Crash Reports"));
+    });
+#endif
+
+    // One distinct QAction for every individual requirement in the attached
+    // CRYENGINE Sandbox function plan. These catalog actions are grouped in
+    // submenus to keep the everyday Tools menu navigable. A catalog action
+    // always opens and selects its exact requirement; when a concrete editor
+    // action already exists, that canonical action is invoked as well.
+    if (m_sandboxFeaturesWidget != nullptr && m_sandboxFeaturesWidget->isCatalogValid()) {
+        auto* sandboxCompatibilityMenu = toolsMenu->addMenu(QStringLiteral("CRYENGINE Sandbox Function Coverage"));
+        QHash<QString, QMenu*> categoryMenus;
+        for (const auto& feature : m_sandboxFeaturesWidget->features()) {
+            QMenu* categoryMenu = categoryMenus.value(feature.groupId, nullptr);
+            if (categoryMenu == nullptr) {
+                categoryMenu = sandboxCompatibilityMenu->addMenu(feature.groupTitle);
+                categoryMenus.insert(feature.groupId, categoryMenu);
+            }
+            const QString actionId = QStringLiteral("sandbox.feature.%1").arg(feature.id);
+            auto* action = new QAction(feature.label, this);
+            action->setObjectName(QStringLiteral("tool.%1").arg(actionId));
+            action->setData(actionId);
+            action->setToolTip(QStringLiteral("Open feature coverage entry: %1 (%2)")
+                .arg(feature.label, feature.status));
+            if (m_toolActions.contains(actionId)) {
+                core::Logger::instance().error(QStringLiteral("Duplicate Sandbox feature QAction ID: %1")
+                    .arg(actionId).toStdString());
+                action->deleteLater();
+                continue;
+            }
+            m_toolActions.insert(actionId, action);
+            categoryMenu->addAction(action);
+            connect(action, &QAction::triggered, this, [this, feature, action]() {
+                if (m_sandboxFeaturesDock != nullptr) {
+                    m_sandboxFeaturesDock->show();
+                    m_sandboxFeaturesDock->raise();
+                    m_sandboxFeaturesDock->activateWindow();
+                }
+                if (m_sandboxFeaturesWidget != nullptr) {
+                    (void)m_sandboxFeaturesWidget->focusFeature(feature.id);
+                }
+                if (!feature.targetAction.isEmpty()) {
+                    QAction* target = m_toolActions.value(feature.targetAction, nullptr);
+                    if (target != nullptr && target != action) target->trigger();
+                }
+            });
+        }
+        connect(m_sandboxFeaturesWidget, &SandboxFeatureCatalogDock::openTargetRequested,
+            this, [this](const QString& targetId) {
+                QAction* target = m_toolActions.value(targetId, nullptr);
+                if (target != nullptr) target->trigger();
+                else if (statusBar()) statusBar()->showMessage(
+                    QStringLiteral("No editor action is currently linked to '%1'. See the coverage entry for status.").arg(targetId), 5000);
+            });
+    } else {
+        core::Logger::instance().error("CRYENGINE Sandbox feature catalog could not be loaded; feature actions were not registered.");
+    }
+
+    // Expose existing viewport tool actions in the Tools menu without creating
+    // copies; menu, toolbar and shortcut all operate on the same QAction object.
+
+    // The Window menu intentionally reuses the same individual QAction objects.
+    // A dock with several modes has separate entries above rather than one composite label.
 
     // --- Help Menu ---
     auto* helpMenu = bar->addMenu(QStringLiteral("&Help"));
@@ -1415,13 +2079,29 @@ void MainWindow::setupMenusAndToolbar() {
     m_mainToolBar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     m_mainToolBar->setIconSize(QSize(24, 24));
 
+    // Reuse the canonical QActions created by the menus. The toolbar must not
+    // create duplicate commands with independent shortcuts or state.
+    icons::apply(newAction, QStringLiteral("project_file"), QStringLiteral("New Scene"));
+    icons::apply(openProjectAction, QStringLiteral("open_folder"), QStringLiteral("Open Project"));
+    icons::apply(openAction, QStringLiteral("level_scene"), QStringLiteral("Open Level"));
+    icons::apply(saveAction, QStringLiteral("save"), QStringLiteral("Save Level"));
+    icons::apply(exportGameAction, QStringLiteral("build"), QStringLiteral("Export Game"));
+    icons::apply(buildSettingsAction, QStringLiteral("project_settings"), QStringLiteral("Build Settings"));
+    m_mainToolBar->addAction(newAction);
+    m_mainToolBar->addAction(openProjectAction);
+    m_mainToolBar->addAction(openAction);
+    m_mainToolBar->addAction(saveAction);
+    m_mainToolBar->addAction(buildSettingsAction);
+    m_mainToolBar->addAction(exportGameAction);
+    m_mainToolBar->addSeparator();
+
     if (undoAction != nullptr) {
-        undoAction->setIcon(icons::get(QStringLiteral("delta_journal")));
+        undoAction->setIcon(icons::get(QStringLiteral("undo")));
         undoAction->setToolTip(QStringLiteral("Undo"));
         m_mainToolBar->addAction(undoAction);
     }
     if (redoAction != nullptr) {
-        redoAction->setIcon(icons::get(QStringLiteral("hot_reload")));
+        redoAction->setIcon(icons::get(QStringLiteral("redo")));
         redoAction->setToolTip(QStringLiteral("Redo"));
         m_mainToolBar->addAction(redoAction);
     }
@@ -1441,20 +2121,24 @@ void MainWindow::setupMenusAndToolbar() {
         return act;
     };
 
-    m_gizmoSelectAction = makeGizmoBtn(QStringLiteral("Select (1)"), QStringLiteral("viewport_2d3d"), engine::GizmoMode::Select);
-    m_gizmoMoveAction   = makeGizmoBtn(QStringLiteral("Move (2)"), QStringLiteral("snap_grid"), engine::GizmoMode::Move);
-    m_gizmoRotateAction = makeGizmoBtn(QStringLiteral("Rotate (3)"), QStringLiteral("spline"), engine::GizmoMode::Rotate);
-    m_gizmoScaleAction  = makeGizmoBtn(QStringLiteral("Scale (4)"), QStringLiteral("upscaling"), engine::GizmoMode::Scale);
+    m_gizmoSelectAction = makeGizmoBtn(QStringLiteral("Select (1)"), QStringLiteral("select_cursor"), engine::GizmoMode::Select);
+    m_gizmoMoveAction   = makeGizmoBtn(QStringLiteral("Move (2)"), QStringLiteral("translate_gizmo"), engine::GizmoMode::Move);
+    m_gizmoRotateAction = makeGizmoBtn(QStringLiteral("Rotate (3)"), QStringLiteral("rotate_gizmo"), engine::GizmoMode::Rotate);
+    m_gizmoScaleAction  = makeGizmoBtn(QStringLiteral("Scale (4)"), QStringLiteral("scale_gizmo"), engine::GizmoMode::Scale);
     m_gizmoSelectAction->setChecked(true);
+    registerExisting(QStringLiteral("viewport.gizmo_select"), m_gizmoSelectAction);
+    registerExisting(QStringLiteral("viewport.gizmo_move"), m_gizmoMoveAction);
+    registerExisting(QStringLiteral("viewport.gizmo_rotate"), m_gizmoRotateAction);
+    registerExisting(QStringLiteral("viewport.gizmo_scale"), m_gizmoScaleAction);
 
     m_mainToolBar->addSeparator();
-    icons::apply(m_gridSnapAction, QStringLiteral("snap_grid"), QStringLiteral("Grid Snap"));
-    icons::apply(m_angleSnapAction, QStringLiteral("box2d_box"), QStringLiteral("Angle Snap"));
-    icons::apply(m_multiViewAction, QStringLiteral("viewport_2d3d"), QStringLiteral("Quad Multi-View"));
-    icons::apply(m_gridAction, QStringLiteral("snap_grid"), QStringLiteral("Show Editor Grid"));
-    icons::apply(m_physicsDebugDrawAction, QStringLiteral("jolt_rigidbody"), QStringLiteral("Physics Debug-Draw"));
-    icons::apply(focusAction, QStringLiteral("prefab_override"), QStringLiteral("Focus Selected"));
-    icons::apply(resetCamAction, QStringLiteral("irrlicht_3d_cube"), QStringLiteral("Reset Camera"));
+    icons::apply(m_gridSnapAction, QStringLiteral("layout_grid"), QStringLiteral("Grid Snap"));
+    icons::apply(m_angleSnapAction, QStringLiteral("rotate_gizmo"), QStringLiteral("Angle Snap"));
+    icons::apply(m_multiViewAction, QStringLiteral("camera"), QStringLiteral("Quad Multi-View"));
+    icons::apply(m_gridAction, QStringLiteral("layout_grid"), QStringLiteral("Show Editor Grid"));
+    icons::apply(m_physicsDebugDrawAction, QStringLiteral("collision_volume"), QStringLiteral("Physics Debug-Draw"));
+    icons::apply(focusAction, QStringLiteral("frame_selection"), QStringLiteral("Focus Selected"));
+    icons::apply(resetCamAction, QStringLiteral("camera"), QStringLiteral("Reset Camera"));
     m_mainToolBar->addAction(m_gridSnapAction);
     m_mainToolBar->addAction(m_angleSnapAction);
     m_mainToolBar->addAction(m_multiViewAction);
@@ -1464,11 +2148,20 @@ void MainWindow::setupMenusAndToolbar() {
     m_mainToolBar->addAction(resetCamAction);
 
     m_mainToolBar->addSeparator();
-    m_playSimulateAction = m_mainToolBar->addAction(icons::get(QStringLiteral("animated_sprite")), QStringLiteral("Play / Simulate (Ctrl+G)"));
+    m_playSimulateAction = m_mainToolBar->addAction(icons::get(QStringLiteral("play")), QStringLiteral("Play / Simulate (Ctrl+G)"));
     m_playSimulateAction->setToolTip(QStringLiteral("Play / Simulate (Ctrl+G)"));
     m_playSimulateAction->setCheckable(true);
     m_playSimulateAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+G")));
     connect(m_playSimulateAction, &QAction::toggled, this, &MainWindow::onPlaySimulateToggled);
+    playMenu->addAction(m_playSimulateAction);
+    auto* stopSimulationAction = playMenu->addAction(icons::get(QStringLiteral("stop")), QStringLiteral("Stop Simulation"));
+    stopSimulationAction->setToolTip(QStringLiteral("Stop the current editor simulation"));
+    connect(stopSimulationAction, &QAction::triggered, this, [this]() {
+        if (m_playSimulateAction && m_playSimulateAction->isChecked()) m_playSimulateAction->setChecked(false);
+    });
+    if (!m_toolActions.contains(QStringLiteral("viewport.play_simulate"))) {
+        registerToolAction(QStringLiteral("viewport.play_simulate"), m_playSimulateAction, false);
+    }
     viewportMenu->addSeparator();
     viewportMenu->addAction(m_playSimulateAction);
 
@@ -1476,10 +2169,338 @@ void MainWindow::setupMenusAndToolbar() {
     if (m_flowGraphDock != nullptr) {
         auto* flowGraphBtnAction = m_flowGraphDock->toggleViewAction();
         flowGraphBtnAction->setText(QStringLiteral("Flow Graph"));
-        flowGraphBtnAction->setIcon(icons::get(QStringLiteral("graph_class")));
+        flowGraphBtnAction->setIcon(icons::get(QStringLiteral("flow_graph")));
         flowGraphBtnAction->setToolTip(QStringLiteral("Open Flow Graph Editor"));
         m_mainToolBar->addAction(flowGraphBtnAction);
     }
+
+    m_quickAccessToolBar = new QToolBar(QStringLiteral("Quick Access"), this);
+    addToolBar(Qt::TopToolBarArea, m_quickAccessToolBar);
+    m_quickAccessToolBar->setObjectName(QStringLiteral("QuickAccessToolBar"));
+    m_quickAccessToolBar->setMovable(true);
+    m_quickAccessToolBar->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    m_quickAccessToolBar->setIconSize(QSize(20, 20));
+    viewMenu->addAction(m_quickAccessToolBar->toggleViewAction());
+    reloadQuickAccessBar();
+
+    m_macroToolBar = new QToolBar(QStringLiteral("Toolbox Macros"), this);
+    addToolBar(Qt::TopToolBarArea, m_macroToolBar);
+    m_macroToolBar->setObjectName(QStringLiteral("ToolboxMacrosToolBar"));
+    m_macroToolBar->setMovable(true);
+    reloadToolboxMacros();
+    viewMenu->addAction(m_macroToolBar->toggleViewAction());
+    applySavedShortcutProfile();
+}
+
+void MainWindow::reloadQuickAccessBar() {
+    if (!m_quickAccessToolBar) return;
+    m_quickAccessToolBar->clear();
+    QSettings settings;
+    settings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    const bool hasConfiguredQuickAccess = settings.contains(QStringLiteral("quickAccessActions"));
+    QStringList ids = settings.value(QStringLiteral("quickAccessActions")).toStringList();
+    settings.endGroup();
+    if (!hasConfiguredQuickAccess) {
+        ids = {QStringLiteral("scene.create_objects"), QStringLiteral("scene.outliner"),
+               QStringLiteral("scene.inspector"), QStringLiteral("scene.asset_browser"),
+               QStringLiteral("asset.create_import"), QStringLiteral("terrain.environment_time_of_day")};
+    }
+    QSet<QString> added;
+    for (const QString& id : ids) {
+        if (added.contains(id)) continue;
+        QAction* action = m_toolActions.value(id, nullptr);
+        if (!action || !action->isEnabled()) continue;
+        m_quickAccessToolBar->addAction(action);
+        added.insert(id);
+    }
+    m_quickAccessToolBar->setVisible(!added.isEmpty());
+}
+
+void MainWindow::customizeQuickAccessBar() {
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Customize Quick Access Bar"));
+    dialog.resize(760, 500);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* columns = new QHBoxLayout();
+    auto* available = new QListWidget(&dialog);
+    auto* selected = new QListWidget(&dialog);
+    available->setSelectionMode(QAbstractItemView::SingleSelection);
+    selected->setSelectionMode(QAbstractItemView::SingleSelection);
+    available->setSortingEnabled(true);
+    auto* left = new QVBoxLayout();
+    left->addWidget(new QLabel(QStringLiteral("Available actions"), &dialog));
+    left->addWidget(available, 1);
+    auto* right = new QVBoxLayout();
+    right->addWidget(new QLabel(QStringLiteral("Quick Access order"), &dialog));
+    right->addWidget(selected, 1);
+    auto* center = new QVBoxLayout();
+    center->addStretch(1);
+    auto* add = new QPushButton(QStringLiteral("Add →"), &dialog);
+    auto* remove = new QPushButton(QStringLiteral("← Remove"), &dialog);
+    auto* up = new QPushButton(QStringLiteral("Move Up"), &dialog);
+    auto* down = new QPushButton(QStringLiteral("Move Down"), &dialog);
+    center->addWidget(add); center->addWidget(remove);
+    center->addSpacing(12); center->addWidget(up); center->addWidget(down);
+    center->addStretch(1);
+    columns->addLayout(left, 1); columns->addLayout(center); columns->addLayout(right, 1);
+    layout->addLayout(columns, 1);
+
+    QSettings settings;
+    settings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    const bool hasConfiguredQuickAccess = settings.contains(QStringLiteral("quickAccessActions"));
+    QStringList selectedIds = settings.value(QStringLiteral("quickAccessActions")).toStringList();
+    settings.endGroup();
+    if (!hasConfiguredQuickAccess) selectedIds = {QStringLiteral("scene.create_objects"), QStringLiteral("scene.outliner"),
+        QStringLiteral("scene.inspector"), QStringLiteral("scene.asset_browser"), QStringLiteral("asset.create_import"),
+        QStringLiteral("terrain.environment_time_of_day")};
+    QSet<QString> selectedSet;
+    for (const QString& id : selectedIds) selectedSet.insert(id);
+    QStringList ids = m_toolActions.keys();
+    ids.sort(Qt::CaseInsensitive);
+    for (const QString& id : ids) {
+        QAction* action = m_toolActions.value(id, nullptr);
+        if (!action) continue;
+        auto* item = new QListWidgetItem(QStringLiteral("%1  [%2]").arg(action->text(), id));
+        item->setData(Qt::UserRole, id);
+        if (selectedSet.contains(id)) selected->addItem(item); else available->addItem(item);
+    }
+    auto moveSelected = [](QListWidget* from, QListWidget* to) {
+        if (!from->currentItem()) return;
+        const int row = from->row(from->currentItem());
+        QListWidgetItem* item = from->takeItem(row);
+        to->addItem(item);
+        to->setCurrentItem(item);
+    };
+    connect(add, &QPushButton::clicked, &dialog, [=]() { moveSelected(available, selected); });
+    connect(remove, &QPushButton::clicked, &dialog, [=]() { moveSelected(selected, available); });
+    connect(up, &QPushButton::clicked, &dialog, [=]() {
+        const int row = selected->currentRow(); if (row <= 0) return;
+        auto* item = selected->takeItem(row); selected->insertItem(row - 1, item); selected->setCurrentItem(item);
+    });
+    connect(down, &QPushButton::clicked, &dialog, [=]() {
+        const int row = selected->currentRow(); if (row < 0 || row >= selected->count() - 1) return;
+        auto* item = selected->takeItem(row); selected->insertItem(row + 1, item); selected->setCurrentItem(item);
+    });
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted) return;
+    QStringList result;
+    for (int i = 0; i < selected->count(); ++i) result.push_back(selected->item(i)->data(Qt::UserRole).toString());
+    settings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    settings.setValue(QStringLiteral("quickAccessActions"), result);
+    settings.endGroup();
+    settings.sync();
+    reloadQuickAccessBar();
+}
+
+void MainWindow::applySavedShortcutProfile() {
+    QSettings settings;
+    settings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    settings.beginGroup(QStringLiteral("ShortcutOverrides"));
+    const QStringList keys = settings.childKeys();
+    for (const QString& id : keys) {
+        QAction* action = m_toolActions.value(id, nullptr);
+        if (action) action->setShortcut(QKeySequence::fromString(settings.value(id).toString(), QKeySequence::PortableText));
+    }
+    settings.endGroup();
+    settings.endGroup();
+}
+
+void MainWindow::customizeKeyboard() {
+    QStringList ids = m_toolActions.keys();
+    ids.sort(Qt::CaseInsensitive);
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Customize Keyboard Shortcuts"));
+    dialog.resize(760, 600);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* table = new QTableWidget(static_cast<int>(ids.size()), 3, &dialog);
+    table->setHorizontalHeaderLabels({QStringLiteral("Action"), QStringLiteral("Shortcut"), QStringLiteral("ID")});
+    table->horizontalHeader()->setStretchLastSection(true);
+    table->verticalHeader()->setVisible(false);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    for (int row = 0; row < ids.size(); ++row) {
+        const QString& id = ids.at(row);
+        QAction* action = m_toolActions.value(id, nullptr);
+        if (!action) continue;
+        auto* label = new QTableWidgetItem(action->text());
+        auto* idItem = new QTableWidgetItem(id);
+        idItem->setFlags(idItem->flags() & ~Qt::ItemIsEditable);
+        table->setItem(row, 0, label);
+        auto* editor = new QKeySequenceEdit(action->shortcut(), table);
+        table->setCellWidget(row, 1, editor);
+        table->setItem(row, 2, idItem);
+    }
+    layout->addWidget(table, 1);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    QSettings settings;
+    settings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    settings.beginGroup(QStringLiteral("ShortcutOverrides"));
+    settings.remove(QString{});
+    for (int row = 0; row < table->rowCount(); ++row) {
+        auto* idItem = table->item(row, 2);
+        auto* editor = qobject_cast<QKeySequenceEdit*>(table->cellWidget(row, 1));
+        if (!idItem || !editor) continue;
+        const QString id = idItem->text();
+        const QString shortcut = editor->keySequence().toString(QKeySequence::PortableText);
+        QAction* action = m_toolActions.value(id, nullptr);
+        if (action) action->setShortcut(editor->keySequence());
+        settings.setValue(id, shortcut);
+    }
+    settings.endGroup(); settings.endGroup(); settings.sync();
+}
+
+void MainWindow::exportShortcutProfile() {
+    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Export Shortcut Profile"),
+        QStringLiteral("IrrCryShortcuts.json"), QStringLiteral("Shortcut Profile (*.json)"));
+    if (path.isEmpty()) return;
+    QJsonObject shortcuts;
+    for (auto it = m_toolActions.cbegin(); it != m_toolActions.cend(); ++it) {
+        if (it.value()) shortcuts.insert(it.key(), it.value()->shortcut().toString(QKeySequence::PortableText));
+    }
+    QJsonObject root{{QStringLiteral("schemaVersion"), 1}, {QStringLiteral("shortcuts"), shortcuts}};
+    QFile file(path);
+    const QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        QMessageBox::critical(this, QStringLiteral("Shortcut Profile"), QStringLiteral("Could not open shortcut profile for writing."));
+        return;
+    }
+    const qint64 written = file.write(json);
+    file.flush();
+    file.close();
+    if (written != json.size()) {
+        QMessageBox::critical(this, QStringLiteral("Shortcut Profile"), QStringLiteral("Shortcut profile write was incomplete."));
+        return;
+    }
+    if (statusBar()) statusBar()->showMessage(QStringLiteral("Shortcut profile exported"), 2500);
+}
+
+void MainWindow::importShortcutProfile() {
+    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Import Shortcut Profile"),
+        {}, QStringLiteral("Shortcut Profile (*.json)"));
+    if (path.isEmpty()) return;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        QMessageBox::critical(this, QStringLiteral("Shortcut Profile"), QStringLiteral("Could not open shortcut profile."));
+        return;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
+    file.close();
+    if (parseError.error != QJsonParseError::NoError || !document.isObject() ||
+        document.object().value(QStringLiteral("schemaVersion")).toInt(-1) != 1 ||
+        !document.object().value(QStringLiteral("shortcuts")).isObject()) {
+        QMessageBox::critical(this, QStringLiteral("Shortcut Profile"), QStringLiteral("Invalid or unsupported shortcut profile."));
+        return;
+    }
+    const QJsonObject shortcuts = document.object().value(QStringLiteral("shortcuts")).toObject();
+    QSettings settings;
+    settings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    settings.beginGroup(QStringLiteral("ShortcutOverrides"));
+    int applied = 0, unknown = 0;
+    for (auto it = shortcuts.begin(); it != shortcuts.end(); ++it) {
+        if (!it.value().isString()) continue;
+        QAction* action = m_toolActions.value(it.key(), nullptr);
+        if (!action) { ++unknown; continue; }
+        const auto sequence = QKeySequence::fromString(it.value().toString(), QKeySequence::PortableText);
+        action->setShortcut(sequence);
+        settings.setValue(it.key(), sequence.toString(QKeySequence::PortableText));
+        ++applied;
+    }
+    settings.endGroup(); settings.endGroup(); settings.sync();
+    if (statusBar()) statusBar()->showMessage(QStringLiteral("Applied %1 shortcuts (%2 unknown IDs skipped)").arg(applied).arg(unknown), 5000);
+}
+
+void MainWindow::configureToolboxMacros() {
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Configure Toolbox Macros"));
+    dialog.resize(720, 440);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* table = new QTableWidget(0, 2, &dialog);
+    table->setHorizontalHeaderLabels({QStringLiteral("Macro Name"), QStringLiteral("Console Command" )});
+    table->horizontalHeader()->setStretchLastSection(true);
+    table->verticalHeader()->setVisible(false);
+    QSettings settings;
+    settings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    const QVariantList stored = settings.value(QStringLiteral("toolboxMacros")).toList();
+    settings.endGroup();
+    for (const QVariant& value : stored) {
+        const QVariantMap macro = value.toMap();
+        const int row = table->rowCount(); table->insertRow(row);
+        table->setItem(row, 0, new QTableWidgetItem(macro.value(QStringLiteral("name")).toString()));
+        table->setItem(row, 1, new QTableWidgetItem(macro.value(QStringLiteral("command")).toString()));
+    }
+    auto* rowButtons = new QHBoxLayout();
+    auto* add = new QPushButton(QStringLiteral("Add Macro"), &dialog);
+    auto* remove = new QPushButton(QStringLiteral("Remove Selected"), &dialog);
+    rowButtons->addWidget(add); rowButtons->addWidget(remove); rowButtons->addStretch(1);
+    layout->addWidget(table, 1); layout->addLayout(rowButtons);
+    connect(add, &QPushButton::clicked, &dialog, [table]() {
+        const int row = table->rowCount(); table->insertRow(row);
+        table->setItem(row, 0, new QTableWidgetItem(QStringLiteral("New Macro")));
+        table->setItem(row, 1, new QTableWidgetItem());
+        table->setCurrentCell(row, 0);
+    });
+    connect(remove, &QPushButton::clicked, &dialog, [table]() { if (table->currentRow() >= 0) table->removeRow(table->currentRow()); });
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    QVariantList macros;
+    QSet<QString> uniqueNames;
+    for (int row = 0; row < table->rowCount(); ++row) {
+        const QString name = table->item(row, 0) ? table->item(row, 0)->text().trimmed() : QString{};
+        const QString command = table->item(row, 1) ? table->item(row, 1)->text().trimmed() : QString{};
+        if (name.isEmpty() || name.size() > 64 || command.isEmpty() || command.size() > 4096 || uniqueNames.contains(name.toCaseFolded())) {
+            QMessageBox::warning(this, QStringLiteral("Toolbox Macros"),
+                QStringLiteral("Each macro needs a unique name (1–64 chars) and a command (1–4096 chars)."));
+            return;
+        }
+        uniqueNames.insert(name.toCaseFolded());
+        macros.push_back(QVariantMap{{QStringLiteral("name"), name}, {QStringLiteral("command"), command}});
+    }
+    settings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    settings.setValue(QStringLiteral("toolboxMacros"), macros);
+    settings.endGroup(); settings.sync();
+    reloadToolboxMacros();
+}
+
+void MainWindow::reloadToolboxMacros() {
+    if (!m_macroToolBar) return;
+    m_macroToolBar->clear();
+    QSettings settings;
+    settings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    const QVariantList macros = settings.value(QStringLiteral("toolboxMacros")).toList();
+    settings.endGroup();
+    for (const QVariant& value : macros) {
+        const QVariantMap macro = value.toMap();
+        const QString name = macro.value(QStringLiteral("name")).toString();
+        const QString command = macro.value(QStringLiteral("command")).toString();
+        if (name.isEmpty() || command.isEmpty()) continue;
+        QAction* action = m_macroToolBar->addAction(name);
+        action->setToolTip(command);
+        connect(action, &QAction::triggered, this, [this, command]() { onConsoleCommandSubmitted(command); });
+    }
+    m_macroToolBar->setVisible(!macros.isEmpty());
+}
+
+QAction* MainWindow::toolAction(const QString& id) const {
+    return m_toolActions.value(id, nullptr);
+}
+
+QStringList MainWindow::toolActionIds() const {
+    QStringList ids = m_toolActions.keys();
+    ids.sort(Qt::CaseSensitive);
+    return ids;
 }
 
 void MainWindow::setupStatusBar() {
@@ -1513,6 +2534,9 @@ void MainWindow::onSceneInitialized() {
 
 void MainWindow::onEntitySelected(core::EntityId entityId) {
     m_selectedEntity = entityId;
+#if IRCRY_EDITOR_HAS_AUTHORING
+    if (m_authoringSuiteWidget != nullptr) m_authoringSuiteWidget->setSelectedEntity(entityId);
+#endif
     if (m_viewport != nullptr) m_viewport->setSelectedEntity(entityId);
     if (m_outlinerWidget != nullptr) m_outlinerWidget->setSelectedEntity(entityId);
     if (m_inspectorWidget != nullptr) {
@@ -1552,24 +2576,30 @@ void MainWindow::onEntityMutated(core::EntityId entityId) {
 }
 
 void MainWindow::onDeleteSelectedRequested() {
-    if (!m_selectedEntity.isValid() || m_undoStack == nullptr) return;
-    const auto rec = m_sceneService.getEntity(m_selectedEntity);
-    if (!rec) return;
+    if (m_undoStack == nullptr) return;
+    std::vector<core::EntityId> selectedIds = m_outlinerWidget != nullptr
+        ? m_outlinerWidget->selectedEntities() : std::vector<core::EntityId>{};
+    if (selectedIds.empty() && m_selectedEntity.isValid()) selectedIds.push_back(m_selectedEntity);
+    std::erase_if(selectedIds, [this](core::EntityId id) { return !m_sceneService.getEntity(id); });
+    if (selectedIds.empty()) return;
+
+    const QString targetDescription = selectedIds.size() == 1
+        ? QStringLiteral("the selected entity and all of its descendants")
+        : QStringLiteral("%1 selected entities and all descendants").arg(static_cast<qulonglong>(selectedIds.size()));
+    if (QMessageBox::question(this, QStringLiteral("Confirm Delete"),
+            QStringLiteral("Delete %1? This operation can be undone.").arg(targetDescription),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
 
     const QPointer<MainWindow> self(this);
     const auto alive = m_alive;
     m_undoStack->push(new DeleteEntityCommand(
         &m_sceneService,
-        *rec,
+        std::move(selectedIds),
         [self, alive]() {
-            if (alive->load(std::memory_order_acquire) && self) {
-                self->onSceneStructureChanged();
-            }
+            if (alive->load(std::memory_order_acquire) && self) self->onSceneStructureChanged();
         },
         [self, alive](core::EntityId restoredId) {
-            if (alive->load(std::memory_order_acquire) && self) {
-                self->onEntitySelected(restoredId);
-            }
+            if (alive->load(std::memory_order_acquire) && self) self->onEntitySelected(restoredId);
         },
         m_projectDeltaSink
     ));
@@ -1713,7 +2743,7 @@ void MainWindow::addEClassToFlowGraph(const QString& filePath) {
                 else if (fieldType == "int") portType = core::PortDataType::Int;
                 else if (fieldType == "bool") portType = core::PortDataType::Bool;
                 else if (fieldType == "vec2" || fieldType == "vec3") portType = core::PortDataType::Vec3;
-                else if (fieldType == "EntityGuid") portType = core::PortDataType::EntityId;
+                else if (fieldType == "EntityGuid") portType = core::PortDataType::EntityReference;
                 fields.emplace_back(std::move(fieldName), portType);
             }
         }
@@ -1727,7 +2757,7 @@ void MainWindow::addEClassToFlowGraph(const QString& filePath) {
 void MainWindow::onOpenLevelClicked() {
     const QPointer<MainWindow> self(this);
     const QString path = QFileDialog::getOpenFileName(
-        this, QStringLiteral("Open IrrCry Level"), QString(), QStringLiteral("IrrCry Level (*.crylevel *.xml)")
+        this, QStringLiteral("Open IrrCry Level"), QString(), QStringLiteral("IrrCry Level (*.elevel *.elbin);;Legacy Level (*.crylevel *.xml *.scene)")
     );
     if (!self || path.isEmpty()) return;
 
@@ -1777,6 +2807,8 @@ void MainWindow::onExportGameClicked() {
     auto* targetBox = new QComboBox(&dialog);
     targetBox->addItem(QStringLiteral("legacy_gl21"), QStringLiteral("legacy_gl21"));
     targetBox->addItem(QStringLiteral("kepler_gl33"), QStringLiteral("kepler_gl33"));
+    targetBox->addItem(QStringLiteral("nvidia_kepler_gl33 (GLSL 330 + async program cache)"), QStringLiteral("nvidia_kepler_gl33"));
+    targetBox->setCurrentIndex(2);
     auto* outputEdit = new QLineEdit(&dialog);
     const QDir projectDir = QFileInfo(projectPath).absoluteDir();
     outputEdit->setText(projectDir.filePath(QStringLiteral("export")));
@@ -1881,13 +2913,15 @@ void MainWindow::onExportGameClicked() {
 void MainWindow::onSaveLevelClicked() {
     const QPointer<MainWindow> self(this);
     const QString path = QFileDialog::getSaveFileName(
-        this, QStringLiteral("Save IrrCry Level"), QStringLiteral("level.crylevel"), QStringLiteral("CryLevel (*.crylevel)")
+        this, QStringLiteral("Save IrrCry Level"), QStringLiteral("level.elevel"), QStringLiteral("IrrCry Editable Level (*.elevel);;Legacy CryLevel XML (*.crylevel *.xml *.scene)")
     );
     if (!self || path.isEmpty()) return;
+    QString outputPath = path;
+    if (QFileInfo(outputPath).suffix().isEmpty()) outputPath += QStringLiteral(".elevel");
 
     std::string err;
-    if (m_sceneService.saveLevelToFile(path.toUtf8().toStdString(), &err)) {
-        core::Logger::instance().info("Saved level: " + path.toUtf8().toStdString());
+    if (m_sceneService.saveLevelToFile(outputPath.toUtf8().toStdString(), &err)) {
+        core::Logger::instance().info("Saved level: " + outputPath.toUtf8().toStdString());
         if (auto* sb = statusBar()) sb->showMessage(QStringLiteral("Level saved"), 2500);
     } else {
         QMessageBox::warning(this, QStringLiteral("Save Level Failed"), QString::fromStdString(err));
@@ -2048,14 +3082,149 @@ void MainWindow::onConsoleCommandSubmitted(const QString& command) {
 }
 
 void MainWindow::saveWorkspaceLayout() {
+    bool accepted = false;
+    const QString name = QInputDialog::getText(this, QStringLiteral("Save Workspace Layout"),
+        QStringLiteral("Layout name:"), QLineEdit::Normal, QString{}, &accepted).trimmed();
+    if (!accepted) return;
+    if (name.isEmpty() || name.size() > 64 || name == QStringLiteral(".") ||
+        name == QStringLiteral("..") || name.contains(QLatin1Char('/')) ||
+        name.contains(QLatin1Char('\\')) || name.contains(QChar::Null)) {
+        QMessageBox::warning(this, QStringLiteral("Workspace Layout"),
+            QStringLiteral("Use a non-empty name of at most 64 characters. Slashes are not allowed."));
+        return;
+    }
+
     QSettings settings;
     settings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    settings.beginGroup(QStringLiteral("NamedLayouts"));
+    if (settings.childGroups().contains(name) &&
+        QMessageBox::question(this, QStringLiteral("Overwrite Layout"),
+            QStringLiteral("A layout named '%1' already exists. Replace it?").arg(name),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        settings.endGroup();
+        settings.endGroup();
+        return;
+    }
+    settings.beginGroup(name);
     settings.setValue(QLatin1String(kSettingsKeyGeometry), saveGeometry());
     settings.setValue(QLatin1String(kSettingsKeyState), saveState());
+    settings.setValue(QStringLiteral("savedAtUtc"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
     settings.endGroup();
+    settings.endGroup();
+    settings.endGroup();
+    settings.sync();
 
-    core::Logger::instance().info("Workspace layout saved.");
-    if (auto* sb = statusBar()) sb->showMessage(QStringLiteral("Workspace layout saved"), 2500);
+    core::Logger::instance().info(("Workspace layout saved: " + name).toStdString());
+    if (auto* sb = statusBar()) sb->showMessage(QStringLiteral("Workspace '%1' saved").arg(name), 2500);
+}
+
+void MainWindow::loadWorkspaceLayout() {
+    QSettings settings;
+    settings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    settings.beginGroup(QStringLiteral("NamedLayouts"));
+    QStringList names = settings.childGroups();
+    settings.endGroup();
+    settings.endGroup();
+    names.sort(Qt::CaseInsensitive);
+    if (names.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("Workspace Layout"),
+            QStringLiteral("No saved workspace layouts were found."));
+        return;
+    }
+    bool accepted = false;
+    const QString name = QInputDialog::getItem(this, QStringLiteral("Load Workspace Layout"),
+        QStringLiteral("Choose layout:"), names, 0, false, &accepted);
+    if (!accepted || name.isEmpty()) return;
+
+    settings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    settings.beginGroup(QStringLiteral("NamedLayouts"));
+    settings.beginGroup(name);
+    const QByteArray geometry = settings.value(QLatin1String(kSettingsKeyGeometry)).toByteArray();
+    const QByteArray state = settings.value(QLatin1String(kSettingsKeyState)).toByteArray();
+    settings.endGroup();
+    settings.endGroup();
+    settings.endGroup();
+    if (geometry.isEmpty() || state.isEmpty() || !restoreGeometry(geometry) || !restoreState(state)) {
+        QMessageBox::warning(this, QStringLiteral("Workspace Layout"),
+            QStringLiteral("The selected layout is incomplete or incompatible with this editor version."));
+        return;
+    }
+    if (auto* sb = statusBar()) sb->showMessage(QStringLiteral("Workspace '%1' loaded").arg(name), 2500);
+}
+
+void MainWindow::renameWorkspaceLayout() {
+    QSettings settings;
+    settings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    settings.beginGroup(QStringLiteral("NamedLayouts"));
+    QStringList names = settings.childGroups();
+    settings.endGroup();
+    settings.endGroup();
+    names.sort(Qt::CaseInsensitive);
+    if (names.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("Workspace Layout"), QStringLiteral("No saved layouts to rename."));
+        return;
+    }
+    bool accepted = false;
+    const QString oldName = QInputDialog::getItem(this, QStringLiteral("Rename Workspace Layout"),
+        QStringLiteral("Layout to rename:"), names, 0, false, &accepted);
+    if (!accepted || oldName.isEmpty()) return;
+    const QString newName = QInputDialog::getText(this, QStringLiteral("Rename Workspace Layout"),
+        QStringLiteral("New name:"), QLineEdit::Normal, oldName, &accepted).trimmed();
+    if (!accepted || newName.isEmpty() || newName == oldName) return;
+    if (newName.size() > 64 || newName == QStringLiteral(".") || newName == QStringLiteral("..") ||
+        newName.contains(QLatin1Char('/')) || newName.contains(QLatin1Char('\\')) || newName.contains(QChar::Null)) {
+        QMessageBox::warning(this, QStringLiteral("Workspace Layout"), QStringLiteral("Invalid layout name."));
+        return;
+    }
+
+    settings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    settings.beginGroup(QStringLiteral("NamedLayouts"));
+    if (settings.childGroups().contains(newName)) {
+        settings.endGroup(); settings.endGroup();
+        QMessageBox::warning(this, QStringLiteral("Workspace Layout"), QStringLiteral("That layout name already exists."));
+        return;
+    }
+    settings.beginGroup(oldName);
+    const QStringList keys = settings.childKeys();
+    QVariantMap values;
+    for (const QString& key : keys) values.insert(key, settings.value(key));
+    settings.endGroup();
+    settings.remove(oldName);
+    settings.beginGroup(newName);
+    for (auto it = values.cbegin(); it != values.cend(); ++it) settings.setValue(it.key(), it.value());
+    settings.endGroup();
+    settings.endGroup();
+    settings.endGroup();
+    settings.sync();
+    if (auto* sb = statusBar()) sb->showMessage(QStringLiteral("Workspace renamed to '%1'").arg(newName), 2500);
+}
+
+void MainWindow::deleteWorkspaceLayout() {
+    QSettings settings;
+    settings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    settings.beginGroup(QStringLiteral("NamedLayouts"));
+    QStringList names = settings.childGroups();
+    settings.endGroup();
+    settings.endGroup();
+    names.sort(Qt::CaseInsensitive);
+    if (names.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("Workspace Layout"), QStringLiteral("No saved layouts to delete."));
+        return;
+    }
+    bool accepted = false;
+    const QString name = QInputDialog::getItem(this, QStringLiteral("Delete Workspace Layout"),
+        QStringLiteral("Layout to delete:"), names, 0, false, &accepted);
+    if (!accepted || name.isEmpty()) return;
+    if (QMessageBox::question(this, QStringLiteral("Delete Workspace Layout"),
+        QStringLiteral("Delete workspace '%1'? This cannot be undone.").arg(name),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+    settings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    settings.beginGroup(QStringLiteral("NamedLayouts"));
+    settings.remove(name);
+    settings.endGroup();
+    settings.endGroup();
+    settings.sync();
+    if (auto* sb = statusBar()) sb->showMessage(QStringLiteral("Workspace '%1' deleted").arg(name), 2500);
 }
 
 void MainWindow::restoreWorkspaceLayout() {
@@ -2069,14 +3238,55 @@ void MainWindow::restoreWorkspaceLayout() {
     if (!state.isEmpty()) restoreState(state);
 }
 
+void MainWindow::applyEditorSkin(const QString& skinName) {
+    const QString normalized = skinName.trimmed().toLower();
+    QPalette palette = QApplication::style()->standardPalette();
+    if (normalized == QStringLiteral("dark")) {
+        palette.setColor(QPalette::Window, QColor(37, 39, 43));
+        palette.setColor(QPalette::WindowText, QColor(230, 232, 236));
+        palette.setColor(QPalette::Base, QColor(26, 28, 32));
+        palette.setColor(QPalette::AlternateBase, QColor(43, 46, 51));
+        palette.setColor(QPalette::ToolTipBase, QColor(45, 48, 54));
+        palette.setColor(QPalette::ToolTipText, QColor(240, 240, 240));
+        palette.setColor(QPalette::Text, QColor(230, 232, 236));
+        palette.setColor(QPalette::Button, QColor(48, 51, 57));
+        palette.setColor(QPalette::ButtonText, QColor(230, 232, 236));
+        palette.setColor(QPalette::BrightText, QColor(255, 96, 96));
+        palette.setColor(QPalette::Link, QColor(104, 170, 235));
+        palette.setColor(QPalette::Highlight, QColor(54, 112, 175));
+        palette.setColor(QPalette::HighlightedText, QColor(255, 255, 255));
+        palette.setColor(QPalette::Disabled, QPalette::Text, QColor(125, 128, 134));
+        palette.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(125, 128, 134));
+    } else if (normalized == QStringLiteral("light")) {
+        palette.setColor(QPalette::Window, QColor(238, 240, 243));
+        palette.setColor(QPalette::WindowText, QColor(32, 35, 40));
+        palette.setColor(QPalette::Base, QColor(255, 255, 255));
+        palette.setColor(QPalette::AlternateBase, QColor(245, 246, 248));
+        palette.setColor(QPalette::Text, QColor(32, 35, 40));
+        palette.setColor(QPalette::Button, QColor(232, 235, 239));
+        palette.setColor(QPalette::ButtonText, QColor(32, 35, 40));
+        palette.setColor(QPalette::Highlight, QColor(55, 125, 195));
+        palette.setColor(QPalette::HighlightedText, QColor(255, 255, 255));
+    }
+    // Unknown skin values intentionally fall back to the platform's standard palette.
+    QApplication::setPalette(palette);
+    QSettings settings;
+    settings.beginGroup(QLatin1String(kSettingsGroupWindow));
+    const QString canonical = normalized == QStringLiteral("dark") ? QStringLiteral("Dark")
+        : normalized == QStringLiteral("light") ? QStringLiteral("Light") : QStringLiteral("System");
+    settings.setValue(QStringLiteral("skin"), canonical);
+    settings.endGroup();
+    settings.sync();
+    if (statusBar()) statusBar()->showMessage(QStringLiteral("Editor skin: %1").arg(canonical), 2000);
+}
+
 void MainWindow::resetDefaultLayout() {
     restoreGeometry(m_defaultGeometry);
     restoreState(m_defaultState);
-    if (m_assetBrowserDock != nullptr) m_assetBrowserDock->raise();
-    if (m_flowGraphDock != nullptr) m_flowGraphDock->hide();
-    if (m_trackViewDock != nullptr) m_trackViewDock->hide();
-    if (m_scriptEditorDock != nullptr) m_scriptEditorDock->hide();
-    if (m_rev6ToolsDock != nullptr) m_rev6ToolsDock->hide();
+    if (m_assetBrowserDock != nullptr) { m_assetBrowserDock->show(); m_assetBrowserDock->raise(); }
+    if (m_trackViewDock != nullptr) { m_trackViewDock->show(); m_trackViewDock->raise(); }
+    if (m_flowGraphDock != nullptr) m_flowGraphDock->show();
+    if (m_consoleDock != nullptr) m_consoleDock->show();
     core::Logger::instance().info("Workspace layout reset to the CryEngine-inspired IrrCry Editor arrangement.");
 }
 
@@ -2171,11 +3381,157 @@ void MainWindow::setupProjectJournal() {
     if (m_inspectorWidget != nullptr) m_inspectorWidget->setProjectDeltaSink(m_projectDeltaSink);
 }
 
-void MainWindow::onProjectOpened(const QString& path) {
-    if (path.isEmpty()) {
-        // The journal sink reads the store lazily, so closing/failed opens need no rewire.
+bool MainWindow::copySelectedEntitiesToClipboard(QString* outError) {
+    if (m_outlinerWidget == nullptr) {
+        if (outError) *outError = QStringLiteral("The scene outliner is not available.");
+        return false;
+    }
+
+    std::vector<core::EntityId> selection = m_outlinerWidget->selectedEntities();
+    if (selection.empty() && m_selectedEntity.isValid()) selection.push_back(m_selectedEntity);
+    std::unordered_set<std::uint64_t> selectedIds;
+    selectedIds.reserve(selection.size());
+    for (const core::EntityId id : selection) {
+        if (id.isValid() && m_sceneService.getEntity(id)) selectedIds.insert(id.value);
+    }
+    if (selectedIds.empty()) {
+        if (outError) *outError = QStringLiteral("Select one or more scene entities first.");
+        return false;
+    }
+
+    // Selecting a parent copies its whole hierarchy once. A selected child whose
+    // parent is not selected becomes a detached root in the serialized clipboard.
+    std::vector<core::EntityId> roots;
+    roots.reserve(selectedIds.size());
+    for (const std::uint64_t rawId : selectedIds) {
+        const core::EntityId id{rawId};
+        bool hasSelectedAncestor = false;
+        auto parent = m_sceneService.getEntityParent(id);
+        std::unordered_set<std::uint64_t> visitedAncestors;
+        while (parent && parent->isValid() && visitedAncestors.insert(parent->value).second) {
+            if (selectedIds.contains(parent->value)) {
+                hasSelectedAncestor = true;
+                break;
+            }
+            parent = m_sceneService.getEntityParent(*parent);
+        }
+        if (!hasSelectedAncestor) roots.push_back(id);
+    }
+    std::sort(roots.begin(), roots.end(), [](core::EntityId a, core::EntityId b) {
+        return a.value < b.value;
+    });
+
+    std::vector<core::EntityId> subtreeIds;
+    std::unordered_set<std::uint64_t> visited;
+    std::function<void(core::EntityId)> appendSubtree = [&](core::EntityId id) {
+        if (!id.isValid() || !visited.insert(id.value).second || !m_sceneService.getEntity(id)) return;
+        subtreeIds.push_back(id);
+        for (const core::EntityId child : m_sceneService.getEntityChildren(id)) appendSubtree(child);
+    };
+    for (const core::EntityId root : roots) appendSubtree(root);
+    if (subtreeIds.empty()) {
+        if (outError) *outError = QStringLiteral("The selected entities no longer exist.");
+        return false;
+    }
+
+    auto* clipboard = new QTemporaryFile(
+        QDir::tempPath() + QStringLiteral("/irrcry_entity_clipboard_XXXXXX.prefab"), this);
+    clipboard->setAutoRemove(true);
+    if (!clipboard->open()) {
+        if (outError) *outError = QStringLiteral("Could not create entity clipboard: %1").arg(clipboard->errorString());
+        delete clipboard;
+        return false;
+    }
+    const QString clipboardPath = clipboard->fileName();
+    clipboard->close();
+
+    std::string error;
+    if (!m_sceneService.savePrefabToFile(subtreeIds, clipboardPath.toUtf8().toStdString(), &error, true)) {
+        if (outError) *outError = QString::fromStdString(error);
+        delete clipboard;
+        return false;
+    }
+
+    if (m_entityClipboardFile != nullptr) delete m_entityClipboardFile;
+    m_entityClipboardFile = clipboard;
+    m_entityClipboardEntityCount = subtreeIds.size();
+    if (outError) outError->clear();
+    return true;
+}
+
+void MainWindow::pasteEntitiesFromClipboard(const core::Vec3& worldOffset) {
+    if (m_entityClipboardFile == nullptr ||
+        !QFileInfo::exists(m_entityClipboardFile->fileName())) {
+        QMessageBox::information(this, QStringLiteral("Paste Entities"),
+            QStringLiteral("The scene entity clipboard is empty. Copy or cut entities first."));
         return;
     }
+
+    // Each undo command must own an immutable prefab source. The user may copy
+    // another selection later; that must not invalidate an older command's redo.
+    QFile clipboardSource(m_entityClipboardFile->fileName());
+    if (!clipboardSource.open(QIODevice::ReadOnly)) {
+        QMessageBox::warning(this, QStringLiteral("Paste Entities"), clipboardSource.errorString());
+        return;
+    }
+    const QByteArray prefabBytes = clipboardSource.readAll();
+    clipboardSource.close();
+    auto* commandSource = new QTemporaryFile(
+        QDir::tempPath() + QStringLiteral("/irrcry_prefab_command_XXXXXX.prefab"), this);
+    commandSource->setAutoRemove(true);
+    if (!commandSource->open() || commandSource->write(prefabBytes) != prefabBytes.size() ||
+        !commandSource->flush()) {
+        const QString error = commandSource->errorString();
+        delete commandSource;
+        QMessageBox::warning(this, QStringLiteral("Paste Entities"), error);
+        return;
+    }
+    const QString immutablePath = commandSource->fileName();
+    commandSource->close();
+    // commandSource is parented to MainWindow and intentionally remains alive
+    // until the undo stack and all its factories are destroyed.
+    instantiatePrefabUndoable(immutablePath, worldOffset);
+}
+
+void MainWindow::duplicateSelectedEntities(const core::Vec3& worldOffset) {
+    QString error;
+    if (!copySelectedEntitiesToClipboard(&error)) {
+        QMessageBox::warning(this, QStringLiteral("Duplicate Entities"), error);
+        return;
+    }
+    pasteEntitiesFromClipboard(worldOffset);
+}
+
+void MainWindow::instantiatePrefabUndoable(const QString& filePath, const core::Vec3& worldOffset) {
+    if (!m_undoStack || filePath.isEmpty()) return;
+    const QString suffix = QFileInfo(filePath).suffix().toLower();
+    const auto factory = [this, filePath, worldOffset, suffix](std::string* error) -> std::vector<core::EntityId> {
+        if (suffix == QStringLiteral("eprefab")) {
+#if IRCRY_EDITOR_HAS_PREFABS
+            prefab::Diagnostic diagnostic;
+            std::vector<core::EntityId> ids;
+            const bool success = instantiatePrefabAsset(
+                core::pathFromUtf8(filePath.toUtf8().toStdString()), m_sceneService,
+                worldOffset, &ids, &diagnostic);
+            if (!success && error) *error = diagnostic.message.empty() ? "Prefab instantiation failed" : diagnostic.message;
+            return success ? ids : std::vector<core::EntityId>{};
+#else
+            if (error) *error = "This editor build has no .eprefab runtime support";
+            return {};
+#endif
+        }
+        return m_sceneService.instantiatePrefabFromFile(filePath.toUtf8().toStdString(), worldOffset, error);
+    };
+    m_undoStack->push(new InstantiatePrefabCommand(
+        &m_sceneService, QFileInfo(filePath).fileName().toStdString(), factory,
+        [this]() { onSceneStructureChanged(); },
+        [this](core::EntityId id) { if (id.isValid()) onEntitySelected(id); },
+        m_projectDeltaSink,
+        [](const std::string& error) { core::Logger::instance().error(error); }));
+}
+
+void MainWindow::onProjectOpened(const QString& path) {
+    if (path.isEmpty()) { m_sceneSequence.reset(); m_activeBuildSceneIndex=0; return; }
     project::Project loaded;
     project::Diagnostic diagnostic;
     if (!project::load(core::pathFromUtf8(path.toUtf8().toStdString()), loaded, &diagnostic)) {
@@ -2187,54 +3543,70 @@ void MainWindow::onProjectOpened(const QString& path) {
         offerProjectDeltaRecovery();
         return;
     }
-
+    std::string sequenceError;
+    if(!m_sceneSequence.configure(loaded,&sequenceError)) {
+        QMessageBox::warning(this,QStringLiteral("Build Settings"),QString::fromStdString(sequenceError));
+        return;
+    }
+    m_activeBuildSceneIndex=0;
     const QString projectRoot = QFileInfo(path).absolutePath();
-    QDir::setCurrent(projectRoot); // Relative source/texture references resolve from the project root.
+    QDir::setCurrent(projectRoot);
     if (m_assetBrowserWidget != nullptr) m_assetBrowserWidget->setRootPath(projectRoot);
     setWindowTitle(QStringLiteral("IrrCry Editor — %1").arg(QString::fromStdString(loaded.name)));
-    if (!loaded.startScene.empty()) {
-        const QString scenePath = QDir(projectRoot).filePath(QString::fromStdString(loaded.startScene));
-        if (QFileInfo::exists(scenePath)) {
-            const QString suffix = QFileInfo(scenePath).suffix().toLower();
-            if (suffix == QStringLiteral("tscn")) {
+    std::string loadError;
+    if(!loadBuildSceneIndex(0,project::SceneLoadMode::Replace,&loadError))
+        QMessageBox::warning(this,QStringLiteral("Start Scene Failed"),QString::fromStdString(loadError));
+}
+
+bool MainWindow::loadBuildSceneIndex(std::size_t buildIndex, project::SceneLoadMode mode, std::string* error) {
+    if(!m_rev6ToolsWidget) { if(error)*error="no project session is active"; return false; }
+    const bool transitioned=m_sceneSequence.transitionTo(buildIndex,mode,
+        [this](const project::BuildScene& scene,project::SceneLoadMode loadMode,std::string* why) {
+            if(loadMode!=project::SceneLoadMode::Replace) { if(why)*why="the current Irrlicht scene service supports replace transitions; additive scene composition is not yet implemented"; return false; }
+            const QString projectFile=m_rev6ToolsWidget?m_rev6ToolsWidget->projectFilePath():QString{};
+            const QString projectRoot=QFileInfo(projectFile).absolutePath();
+            const QString absolute=QDir(projectRoot).filePath(QString::fromUtf8(scene.path.data(),static_cast<qsizetype>(scene.path.size())));
+            const QString suffix=QFileInfo(absolute).suffix().toLower();
+            if(suffix==QStringLiteral("tscn")) {
 #if IRCRY_EDITOR_ENABLE_2D_SCENE_EDITOR
                 m_sceneService.scene2D().clear();
                 std::string sceneError;
-                const auto rootNode = m_sceneService.scene2D().instantiateTscnFromFile(scenePath.toUtf8().toStdString(), {}, {}, &sceneError);
-                if (rootNode.isValid()) {
-                    if (m_scene2DWidget != nullptr) {
-                        m_scene2DWidget->rebuildTree();
-                        m_scene2DWidget->setSelectedNode2D(rootNode);
-                    }
-                    if (m_viewport2D != nullptr) {
-                        m_viewportModeTabs->setCurrentWidget(m_viewport2D);
-                        m_viewport2D->update();
-                    }
-                } else {
-                    QMessageBox::warning(this, QStringLiteral("Start Scene Failed"), QString::fromStdString(sceneError));
-                }
+                const auto rootNode=m_sceneService.scene2D().instantiateTscnFromFile(absolute.toUtf8().toStdString(),{},{},&sceneError);
+                if(!rootNode.isValid()) { if(why)*why=sceneError; return false; }
+                if(m_scene2DWidget) { m_scene2DWidget->rebuildTree(); m_scene2DWidget->setSelectedNode2D(rootNode); }
+                if(m_viewportModeTabs&&m_viewport2D) { m_viewportModeTabs->setCurrentWidget(m_viewport2D); m_viewport2D->update(); }
 #else
-                core::Logger::instance().warn("Project start scene is .tscn but the 2D Scene Editor is disabled in this build.");
+                if(why)*why=".tscn scene requested but the 2D editor is disabled in this build";
+                return false;
 #endif
             } else {
-                if (m_graphEditorWidget != nullptr) m_graphEditorWidget->stopSimulation();
+                if(m_graphEditorWidget)m_graphEditorWidget->stopSimulation();
                 std::string sceneError;
-                if (m_sceneService.loadLevelFromFile(scenePath.toUtf8().toStdString(), &sceneError)) {
-                    if (m_undoStack != nullptr) m_undoStack->clear();
-                    onSceneInitialized();
-                    if (m_viewportModeTabs != nullptr && m_viewport != nullptr) m_viewportModeTabs->setCurrentWidget(m_viewport);
-                } else {
-                    QMessageBox::warning(this, QStringLiteral("Start Scene Failed"), QString::fromStdString(sceneError));
-                }
+                if(!m_sceneService.loadLevelFromFile(absolute.toUtf8().toStdString(),&sceneError)) { if(why)*why=sceneError; return false; }
+                if(m_undoStack)m_undoStack->clear();
+                onSceneInitialized();
+                if(m_viewportModeTabs&&m_viewport)m_viewportModeTabs->setCurrentWidget(m_viewport);
             }
-        } else {
-            QMessageBox::warning(this, QStringLiteral("Start Scene Missing"),
-                QStringLiteral("The project start scene does not exist:\n%1").arg(scenePath));
-        }
-    }
-    if (m_statusModeLabel != nullptr) m_statusModeLabel->setText(QStringLiteral("Project: %1").arg(QString::fromStdString(loaded.name)));
-    offerProjectDeltaRecovery();
+            if(m_eventWidget)m_eventWidget->setEvents(m_sceneService.levelEvents());
+            QTimer::singleShot(0,this,[this]{if(m_levelEventRuntime){m_levelEventRuntime->setEvents(m_sceneService.levelEvents());(void)m_levelEventRuntime->trigger("Auto",0,"level-change");(void)m_levelEventRuntime->trigger("Parallel",0,"level-change");}});
+            return true;
+        },
+        [](const project::BuildScene&,std::string*) { return true; },
+        error);
+    if(transitioned) m_activeBuildSceneIndex=buildIndex;
+    return transitioned;
 }
+
+void MainWindow::onBuildSceneRequested(const QString& projectRelativePath, int buildIndex) {
+    if(buildIndex<0) return;
+    const auto resolved=m_rev6ToolsWidget?m_rev6ToolsWidget->buildScenePath(static_cast<std::size_t>(buildIndex),true):QString{};
+    if(resolved.isEmpty() || resolved!=projectRelativePath) return;
+    std::string error;
+    if(!loadBuildSceneIndex(static_cast<std::size_t>(buildIndex),project::SceneLoadMode::Replace,&error))
+        QMessageBox::warning(this,QStringLiteral("Open Build Scene Failed"),QString::fromStdString(error));
+    else m_activeBuildSceneIndex=static_cast<std::size_t>(buildIndex);
+}
+
 
 void MainWindow::offerProjectDeltaRecovery() {
     if (m_rev6ToolsWidget == nullptr) return;

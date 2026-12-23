@@ -24,12 +24,17 @@
 #include <QSettings>
 #include <QSysInfo>
 #include <QVersionNumber>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTabWidget>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <exception>
+
+#ifndef IRCRY_PLUGIN_ABI_HASH
+#define IRCRY_PLUGIN_ABI_HASH ""
+#endif
 
 namespace irrcry::editor {
 namespace {
@@ -40,6 +45,27 @@ constexpr auto kPluginAvailableRole = Qt::UserRole + 33;
 #ifndef IRCRY_HAVE_VIRTUAL_GEOMETRY
 #define IRCRY_HAVE_VIRTUAL_GEOMETRY 0
 #endif
+
+bool safeRelativeModulePath(const QString& value) {
+    if (value.isEmpty() || value.size() > 512 || QDir::isAbsolutePath(value) || value.contains(QLatin1Char('\\')))
+        return false;
+    const QStringList pieces = value.split(QLatin1Char('/'), Qt::KeepEmptyParts);
+    if (pieces.isEmpty()) return false;
+    for (const auto& piece : pieces) {
+        if (piece.isEmpty() || piece == QStringLiteral(".") || piece == QStringLiteral("..")) return false;
+    }
+    return true;
+}
+
+bool packageModuleExists(const QString& packageDirectory, const QString& relativePath) {
+    if (relativePath.isEmpty()) return true;
+    if (!safeRelativeModulePath(relativePath)) return false;
+    const QString root = QFileInfo(packageDirectory).canonicalFilePath();
+    const QFileInfo moduleInfo(QDir(packageDirectory).filePath(relativePath));
+    const QString module = moduleInfo.canonicalFilePath();
+    return !root.isEmpty() && moduleInfo.isFile() && !module.isEmpty() &&
+        module.startsWith(root + QDir::separator());
+}
 
 QString safePluginDirectoryName(QString id) {
     for (QChar& ch : id) {
@@ -158,32 +184,43 @@ QString PluginManagerWindow::pluginRoot() const {
 }
 
 bool PluginManagerWindow::readManifest(const QString& directory, PluginRecord& out, QString* error) const {
-    const QString path = QDir(directory).filePath(QStringLiteral("plugin.json"));
+    const QString epluginPath = QDir(directory).filePath(QStringLiteral("plugin.eplugin"));
+    const bool isEplugin = QFileInfo::exists(epluginPath);
+    const QString path = isEplugin ? epluginPath : QDir(directory).filePath(QStringLiteral("plugin.json"));
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
-        if (error) *error = QStringLiteral("plugin.json could not be opened: %1").arg(path);
+        if (error) *error = QStringLiteral("Plugin manifest could not be opened: %1").arg(path);
         return false;
     }
     constexpr qint64 kMaximumManifestBytes = 1024 * 1024;
-    if (file.size() < 0 || file.size() > kMaximumManifestBytes) {
-        if (error) *error = QStringLiteral("plugin.json exceeds the 1 MiB manifest size limit.");
+    if (file.size() <= 0 || file.size() > kMaximumManifestBytes) {
+        if (error) *error = QStringLiteral("Plugin manifest must be non-empty and no larger than 1 MiB.");
         return false;
     }
     QJsonParseError parseError;
     const auto document = QJsonDocument::fromJson(file.readAll(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-        if (error) *error = QStringLiteral("Invalid plugin.json: %1").arg(parseError.errorString());
+        if (error) *error = QStringLiteral("Invalid plugin manifest: %1").arg(parseError.errorString());
         return false;
     }
     const auto object = document.object();
+    if (isEplugin && object.value(QStringLiteral("schemaVersion")).toInt(1) != 1) {
+        if (error) *error = QStringLiteral("Unsupported .eplugin schemaVersion; expected 1.");
+        return false;
+    }
+    out.isEplugin = isEplugin;
     out.id = object.value(QStringLiteral("id")).toString().trimmed();
-    out.name = object.value(QStringLiteral("name")).toString(out.id).trimmed();
+    out.name = object.value(isEplugin ? QStringLiteral("displayName") : QStringLiteral("name"))
+                   .toString(out.id).trimmed();
     out.version = object.value(QStringLiteral("version")).toString(QStringLiteral("0.0.0"));
     out.description = object.value(QStringLiteral("description")).toString();
-    out.binary = object.value(QStringLiteral("binary")).toString();
+    out.binary = object.value(isEplugin ? QStringLiteral("editorModule") : QStringLiteral("binary")).toString().trimmed();
+    out.gameModule = isEplugin ? object.value(QStringLiteral("gameModule")).toString().trimmed() : QString();
+    out.abiHash = object.value(QStringLiteral("abiHash")).toString().trimmed();
     out.api = object.value(QStringLiteral("api")).toString().trimmed();
     out.qtMajor = object.value(QStringLiteral("qtMajor")).toInt(0);
     out.directory = QFileInfo(directory).absoluteFilePath();
+
     const bool safeId = !out.id.isEmpty() && out.id.size() <= 128 &&
         out.id.at(0).isLetterOrNumber() && !out.id.endsWith(QLatin1Char('.')) &&
         out.id != QStringLiteral(".") && out.id != QStringLiteral("..") &&
@@ -195,6 +232,43 @@ bool PluginManagerWindow::readManifest(const QString& directory, PluginRecord& o
     if (QFileInfo(directory).fileName().compare(out.id, Qt::CaseSensitive) != 0) {
         if (error) *error = QStringLiteral("Package directory name must match manifest id '%1'.").arg(out.id);
         return false;
+    }
+    if (isEplugin) {
+        static const QRegularExpression abiPattern(QStringLiteral("^[0-9A-Fa-f]{64}$"));
+        if (!abiPattern.match(out.abiHash).hasMatch()) {
+            if (error) *error = QStringLiteral(".eplugin requires abiHash as a 64-character SHA-256 hexadecimal string.");
+            return false;
+        }
+        const QString expectedAbi = QString::fromLatin1(IRCRY_PLUGIN_ABI_HASH);
+        if (!expectedAbi.isEmpty() && out.abiHash.compare(expectedAbi, Qt::CaseInsensitive) != 0) {
+            if (error) *error = QStringLiteral("Plugin ABI hash mismatch. Rebuild this plugin with the matching IrrCry SDK/toolchain; expected %1, received %2.")
+                .arg(expectedAbi, out.abiHash);
+            return false;
+        }
+        if (out.binary.isEmpty() && out.gameModule.isEmpty()) {
+            if (error) *error = QStringLiteral(".eplugin must declare editorModule, gameModule, or both.");
+            return false;
+        }
+        const auto capabilityValue = object.value(QStringLiteral("capabilities"));
+        if (!capabilityValue.isUndefined()) {
+            if (!capabilityValue.isArray()) {
+                if (error) *error = QStringLiteral("Manifest field 'capabilities' must be an array of strings.");
+                return false;
+            }
+            for (const auto& value : capabilityValue.toArray()) {
+                if (!value.isString() || value.toString().trimmed().isEmpty()) {
+                    if (error) *error = QStringLiteral("Manifest capabilities must contain non-empty strings.");
+                    return false;
+                }
+                const QString capability = value.toString().trimmed();
+                if (!out.capabilities.contains(capability)) out.capabilities.push_back(capability);
+            }
+            if (out.description.isEmpty()) out.description = out.capabilities.join(QStringLiteral(", "));
+        }
+        // The manifest distinguishes editor and game binaries. The Qt editor only
+        // loads editorModule; gameModule remains for the standalone runtime host.
+        if (!out.binary.isEmpty() && out.api.isEmpty())
+            out.api = QString::fromLatin1(IRCRY_EDITOR_EXTENSION_IID);
     }
     if (!out.api.isEmpty() && out.api != QString::fromLatin1(IRCRY_EDITOR_EXTENSION_IID)) {
         if (error) *error = QStringLiteral("Unsupported extension API '%1'. This editor requires %2.").arg(out.api, QString::fromLatin1(IRCRY_EDITOR_EXTENSION_IID));
@@ -225,9 +299,14 @@ bool PluginManagerWindow::readManifest(const QString& directory, PluginRecord& o
             if (!out.dependencies.contains(dependency)) out.dependencies.push_back(dependency);
         }
     }
-    if (!out.binary.isEmpty()) {
+    if (!out.binary.isEmpty() || !out.gameModule.isEmpty()) {
+        if ((!out.binary.isEmpty() && !safeRelativeModulePath(out.binary)) ||
+            (!out.gameModule.isEmpty() && !safeRelativeModulePath(out.gameModule))) {
+            if (error) *error = QStringLiteral("Plugin module paths must be relative in-package paths without '.', '..', or absolute roots.");
+            return false;
+        }
         const QString requiredEditorVersion = object.value(QStringLiteral("minimumEditorVersion")).toString().trimmed();
-        if (!requiredEditorVersion.isEmpty()) {
+        if (!out.binary.isEmpty() && !requiredEditorVersion.isEmpty()) {
             const auto required = QVersionNumber::fromString(requiredEditorVersion);
             const auto current = QVersionNumber::fromString(QCoreApplication::applicationVersion());
             if (required.isNull() || current.isNull() || QVersionNumber::compare(current, required) < 0) {
@@ -237,16 +316,14 @@ bool PluginManagerWindow::readManifest(const QString& directory, PluginRecord& o
             }
         }
         const QString requiredArchitecture = object.value(QStringLiteral("architecture")).toString().trimmed();
-        if (!requiredArchitecture.isEmpty() && requiredArchitecture.compare(QSysInfo::buildCpuArchitecture(), Qt::CaseInsensitive) != 0) {
+        if (!out.binary.isEmpty() && !requiredArchitecture.isEmpty() &&
+            requiredArchitecture.compare(QSysInfo::buildCpuArchitecture(), Qt::CaseInsensitive) != 0) {
             if (error) *error = QStringLiteral("Extension architecture '%1' does not match editor architecture '%2'.")
                 .arg(requiredArchitecture, QSysInfo::buildCpuArchitecture());
             return false;
         }
-        const QFileInfo binaryInfo(QDir(out.directory).filePath(out.binary));
-        const QString rootPath = QFileInfo(out.directory).canonicalFilePath();
-        const QString binaryPath = binaryInfo.canonicalFilePath();
-        if (binaryPath.isEmpty() || !binaryPath.startsWith(rootPath + QDir::separator())) {
-            if (error) *error = QStringLiteral("Extension binary must exist inside its package directory.");
+        if (!packageModuleExists(out.directory, out.binary) || !packageModuleExists(out.directory, out.gameModule)) {
+            if (error) *error = QStringLiteral("Declared plugin module must exist inside its package directory.");
             return false;
         }
     }
@@ -311,12 +388,15 @@ void PluginManagerWindow::refreshPlugins() {
         auto* item = new QTreeWidgetItem(pluginsTree_);
         item->setText(0, record.name);
         item->setText(1, record.version);
-        item->setText(2, record.builtIn ? QStringLiteral("Built-in") : QStringLiteral("Editor plugin"));
+        const QString pluginType = record.builtIn ? QStringLiteral("Built-in") :
+            (!record.binary.isEmpty() && !record.gameModule.isEmpty() ? QStringLiteral("Editor + Game") :
+             (!record.gameModule.isEmpty() ? QStringLiteral("Game plugin") : QStringLiteral("Editor plugin")));
+        item->setText(2, pluginType);
         QString state = record.enabled ? QStringLiteral("Enabled") : QStringLiteral("Disabled");
         if (!record.builtIn && record.enabled && !record.binary.isEmpty() && extensions_.contains(record.id))
             state = QStringLiteral("Loaded");
         if (!record.builtIn && record.enabled && record.binary.isEmpty())
-            state = QStringLiteral("Metadata only");
+            state = !record.gameModule.isEmpty() ? QStringLiteral("Game module (runtime host)") : QStringLiteral("Metadata only");
         if (!record.loadError.isEmpty()) state = record.loadError.startsWith(QStringLiteral("Skipped")) ? QStringLiteral("Skipped (Safe Mode)") : QStringLiteral("Load failed");
         if (!record.available) state = QStringLiteral("Not built");
         item->setText(3, state);

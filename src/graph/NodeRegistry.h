@@ -47,7 +47,7 @@ struct PortSpec {
         return {std::move(portName), core::PortDataType::String, PortValue::makeString(std::move(def))};
     }
     static PortSpec entityId(std::string portName, core::EntityId def = {}) {
-        return {std::move(portName), core::PortDataType::EntityId, PortValue::makeEntityId(def)};
+        return {std::move(portName), core::PortDataType::EntityReference, PortValue::makeEntityId(def)};
     }
 };
 

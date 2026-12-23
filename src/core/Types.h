@@ -179,7 +179,7 @@ enum class PortDataType : std::uint8_t {
     Float,
     Vec3,
     String,
-    EntityId,
+    EntityReference,
     // Appended to preserve the serialized numeric values of legacy graph ports.
     Geometry,
     Vec2,
@@ -207,7 +207,7 @@ enum class LogLevel : std::uint8_t {
         case PortDataType::Float:    return "Float";
         case PortDataType::Vec3:     return "Vec3";
         case PortDataType::String:   return "String";
-        case PortDataType::EntityId: return "EntityId";
+        case PortDataType::EntityReference: return "EntityId";
         case PortDataType::Geometry: return "Geometry";
         case PortDataType::Vec2: return "Vec2";
         case PortDataType::Vec4: return "Vec4";

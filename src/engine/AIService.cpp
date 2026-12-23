@@ -14,6 +14,21 @@ AIService::AIService() {
 
 void AIService::reset() {
     m_agents.clear();
+    m_authoredTrees.clear();
+    m_authoredBlackboards.clear();
+}
+
+bool AIService::setBehaviorTree(core::EntityId entityId, authoring::behavior::Tree tree,
+                                authoring::behavior::Blackboard blackboard) {
+    if (!entityId.isValid() || !tree.validate().empty()) return false;
+    m_authoredTrees.insert_or_assign(entityId, std::move(tree));
+    m_authoredBlackboards.insert_or_assign(entityId, std::move(blackboard));
+    return true;
+}
+
+void AIService::clearBehaviorTree(core::EntityId entityId) {
+    m_authoredTrees.erase(entityId);
+    m_authoredBlackboards.erase(entityId);
 }
 
 std::pair<int, int> AIService::worldToGrid(const core::Vec3& p) const {
@@ -178,6 +193,56 @@ void AIService::stepAI(
         if (!runtime.hasHome) {
             runtime.homePosition = *posOpt;
             runtime.hasHome = true;
+        }
+
+        if (auto authored = m_authoredTrees.find(id); authored != m_authoredTrees.end()) {
+            auto blackboardIt = m_authoredBlackboards.find(id);
+            auto& blackboard = blackboardIt == m_authoredBlackboards.end()
+                ? m_authoredBlackboards[id] : blackboardIt->second;
+            const auto status = authored->second.tick(blackboard, dt,
+                [this, id, ai, pos = *posOpt, &sceneBridge](std::string_view action, auto& board, double step) -> authoring::behavior::Status {
+                    if (action == "stop") return authoring::behavior::Status::Success;
+                    if (action == "set_target") {
+                        const auto target = board.find("target");
+                        if (target == board.end() || !std::holds_alternative<core::Vec3>(target->second)) return authoring::behavior::Status::Failure;
+                        ai->patrolTarget = std::get<core::Vec3>(target->second);
+                        auto& agent = m_agents[id]; agent.waypoints.clear();
+                        return authoring::behavior::Status::Success;
+                    }
+                    if (action == "play_trigger") {
+                        const auto trigger = board.find("audio.trigger");
+                        if (trigger == board.end() || !std::holds_alternative<std::string>(trigger->second)) return authoring::behavior::Status::Failure;
+                        return sceneBridge.playAudioTrigger(std::get<std::string>(trigger->second), id)
+                            ? authoring::behavior::Status::Success : authoring::behavior::Status::Failure;
+                    }
+                    if (action == "patrol" || action == "move_to_target" || action == "navigate_to_target") {
+                        core::Vec3 goal = ai->patrolTarget;
+                        if (const auto target = board.find("target"); target != board.end() && std::holds_alternative<core::Vec3>(target->second))
+                            goal = std::get<core::Vec3>(target->second);
+                        auto& agent = m_agents[id];
+                        const float goalDelta = std::abs(goal.x-agent.cachedGoal.x)+std::abs(goal.z-agent.cachedGoal.z);
+                        if (agent.waypoints.empty() || goalDelta > 0.25f) {
+                            agent.waypoints = findPath(pos, goal); agent.waypointIdx = 0; agent.cachedGoal = goal;
+                        }
+                        if (agent.waypointIdx >= agent.waypoints.size()) return authoring::behavior::Status::Success;
+                        const auto wp = agent.waypoints[agent.waypointIdx];
+                        const float dx=wp.x-pos.x, dz=wp.z-pos.z, distance=std::sqrt(dx*dx+dz*dz);
+                        if (distance < 0.35f) {
+                            ++agent.waypointIdx;
+                            return agent.waypointIdx >= agent.waypoints.size() ? authoring::behavior::Status::Success : authoring::behavior::Status::Running;
+                        }
+                        const float move=std::min(distance,ai->moveSpeed*static_cast<float>(step));
+                        core::Vec3 next=pos;next.x+=(dx/distance)*move;next.z+=(dz/distance)*move;
+                        sceneBridge.setEntityPosition(id,next);
+                        if (auto rotation=sceneBridge.getEntityRotation(id)) { rotation->y=std::atan2(dx/distance,dz/distance)*(180.0f/3.14159265f);sceneBridge.setEntityRotation(id,*rotation); }
+                        return authoring::behavior::Status::Running;
+                    }
+                    return authoring::behavior::Status::Failure;
+                });
+            // An authored tree fully owns this entity's AI tick. Do not also run the
+            // legacy PatrolAndSeek controller on the same frame.
+            (void)status;
+            continue;
         }
 
         const core::Vec3 activeGoal = runtime.returningHome ? runtime.homePosition : ai->patrolTarget;

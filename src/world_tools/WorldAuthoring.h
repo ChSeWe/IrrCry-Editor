@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -16,6 +17,8 @@ enum class TerrainBrush : std::uint8_t { Raise, Lower, Smooth, Flatten, PaintLay
 class HeightField final {
 public:
     bool reset(std::uint32_t width, std::uint32_t height, float initialHeight = 0.0f);
+    bool replaceData(std::uint32_t width, std::uint32_t height, std::vector<float> heights,
+                     std::vector<std::uint8_t> layers, std::vector<std::uint8_t> holes);
     [[nodiscard]] std::uint32_t width() const noexcept { return width_; }
     [[nodiscard]] std::uint32_t height() const noexcept { return height_; }
     [[nodiscard]] float sample(std::uint32_t x, std::uint32_t z) const noexcept;
@@ -23,12 +26,24 @@ public:
     bool applyBrush(float centerX, float centerZ, float radius, float strength,
                     float deltaSeconds, TerrainBrush brush, float flattenTarget = 0.0f,
                     std::uint8_t paintLayer = 0);
+    // Holes are stored per terrain quad (width-1 by height-1), not per vertex.
+    bool setHoleCell(std::uint32_t x, std::uint32_t z, bool hole) noexcept;
+    [[nodiscard]] bool isHoleCell(std::uint32_t x, std::uint32_t z) const noexcept;
+    bool applyHoleBrush(float centerX, float centerZ, float radius, bool hole);
+    [[nodiscard]] const std::vector<std::uint8_t>& holes() const noexcept { return holes_; }
+    // Portable PGM heightmaps: P2 ASCII and P5 binary, 8/16-bit samples.
+    bool loadHeightmapPgm(const std::filesystem::path& path, float minimumHeight,
+                          float maximumHeight, std::string* error = nullptr);
+    bool saveHeightmapPgm(const std::filesystem::path& path, float minimumHeight,
+                          float maximumHeight, std::uint16_t maximumSample = 65535,
+                          std::string* error = nullptr) const;
     [[nodiscard]] const std::vector<float>& heights() const noexcept { return heights_; }
     [[nodiscard]] const std::vector<std::uint8_t>& layers() const noexcept { return layers_; }
 private:
     std::uint32_t width_{}, height_{};
     std::vector<float> heights_;
     std::vector<std::uint8_t> layers_;
+    std::vector<std::uint8_t> holes_;
 };
 
 struct ScatterSettings final {

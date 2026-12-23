@@ -3,6 +3,7 @@
 #include "scripting/NativeScriptRuntime.h"
 
 #include <cstdint>
+#include <cstring>
 
 namespace {
 
@@ -36,6 +37,16 @@ public:
     void on_collision_enter(const scripting::ScriptContext&, core::EntityId) { ++collisionCount; }
     void on_destroy(const scripting::ScriptContext&) { ++destroyCount; }
     void blink(bool enabled, float) { scanCount += enabled ? 1 : 0; }
+    static bool invokeCustomFunction(SpinningDrone& instance, const scripting::ScriptContext&,
+                                     const char* functionName, const scripting::ScriptValue* arguments,
+                                     std::size_t argumentCount) noexcept {
+        if (functionName == nullptr || std::strcmp(functionName, "blink") != 0 ||
+            arguments == nullptr || argumentCount != 2 ||
+            arguments[0].type != scripting::ScriptPropertyType::Bool ||
+            arguments[1].type != scripting::ScriptPropertyType::Float) return false;
+        instance.blink(arguments[0].boolValue, arguments[1].floatValue);
+        return true;
+    }
 };
 static_assert(std::is_trivially_copyable_v<SpinningDrone>);
 

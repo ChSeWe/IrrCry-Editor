@@ -13,6 +13,7 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QVBoxLayout>
+#include <QWidget>
 
 namespace irrcry::editor {
 namespace {
@@ -20,11 +21,11 @@ QDoubleSpinBox* makeDouble(double value,double min,double max,double step,QWidge
 }
 WorldToolsDock::WorldToolsDock(QWidget* parent):QWidget(parent){
     auto* root=new QVBoxLayout(this);root->setContentsMargins(8,8,8,8);
-    auto* assetBox=new QGroupBox(QStringLiteral("Foliage / Prop Asset"),this);auto* assetLayout=new QHBoxLayout(assetBox);
+    auto* assetBox=new QGroupBox(QStringLiteral("Foliage / Prop Asset"),this);assetBox->setObjectName(QStringLiteral("world.asset"));auto* assetLayout=new QHBoxLayout(assetBox);
     assetPath_=new QLineEdit(assetBox);assetPath_->setPlaceholderText(QStringLiteral("Mesh asset path (.obj / engine mesh asset)"));
     auto* browse=new QPushButton(QStringLiteral("Browse…"),assetBox);assetLayout->addWidget(assetPath_,1);assetLayout->addWidget(browse);root->addWidget(assetBox);
     connect(browse,&QPushButton::clicked,this,&WorldToolsDock::browseAsset);
-    auto* scatterBox=new QGroupBox(QStringLiteral("Foliage & Prop Brush"),this);auto* form=new QFormLayout(scatterBox);
+    auto* scatterBox=new QGroupBox(QStringLiteral("Foliage & Prop Brush"),this);scatterBox->setObjectName(QStringLiteral("world.scatter"));auto* form=new QFormLayout(scatterBox);
     centerX_=makeDouble(0,-1000000,1000000,1,scatterBox);centerZ_=makeDouble(0,-1000000,1000000,1,scatterBox);radius_=makeDouble(12,0.1,10000,1,scatterBox);
     count_=new QSpinBox(scatterBox);count_->setRange(1,100000);count_->setValue(100);
     spacing_=makeDouble(1.5,0,1000,0.25,scatterBox);seed_=new QSpinBox(scatterBox);seed_->setRange(0,2147483647);seed_->setValue(1337);
@@ -32,9 +33,9 @@ WorldToolsDock::WorldToolsDock(QWidget* parent):QWidget(parent){
     form->addRow(QStringLiteral("Center X"),centerX_);form->addRow(QStringLiteral("Center Z"),centerZ_);form->addRow(QStringLiteral("Radius"),radius_);
     form->addRow(QStringLiteral("Instances"),count_);form->addRow(QStringLiteral("Min. spacing"),spacing_);form->addRow(QStringLiteral("Deterministic seed"),seed_);
     form->addRow(QStringLiteral("Slope min / max (°)"),minSlope_);form->addRow(QStringLiteral("Slope max (°)"),maxSlope_);
-    auto* buttons=new QHBoxLayout;auto* foliage=new QPushButton(QStringLiteral("Scatter Foliage"),scatterBox);auto* props=new QPushButton(QStringLiteral("Scatter Props"),scatterBox);buttons->addWidget(foliage);buttons->addWidget(props);form->addRow(buttons);root->addWidget(scatterBox);
+    auto* buttons=new QHBoxLayout;auto* foliage=new QPushButton(QStringLiteral("Scatter Foliage"),scatterBox);foliage->setObjectName(QStringLiteral("world.scatterFoliage"));auto* props=new QPushButton(QStringLiteral("Scatter Props"),scatterBox);props->setObjectName(QStringLiteral("world.scatterProps"));buttons->addWidget(foliage);buttons->addWidget(props);form->addRow(buttons);root->addWidget(scatterBox);
     connect(foliage,&QPushButton::clicked,this,[this]{requestScatter(true);});connect(props,&QPushButton::clicked,this,[this]{requestScatter(false);});
-    auto* terrainBox=new QGroupBox(QStringLiteral("Terrain Sculpt / Splat Paint"),this);
+    auto* terrainBox=new QGroupBox(QStringLiteral("Terrain Sculpt / Splat Paint"),this);terrainBox->setObjectName(QStringLiteral("world.terrain"));
     auto* terrainForm=new QFormLayout(terrainBox);
     terrainMode_=new QComboBox(terrainBox);
     terrainMode_->addItem(QStringLiteral("Raise"),0);
@@ -49,7 +50,7 @@ WorldToolsDock::WorldToolsDock(QWidget* parent):QWidget(parent){
     terrainForm->addRow(QStringLiteral("Brush mode"),terrainMode_);
     terrainForm->addRow(QStringLiteral("Strength"),terrainStrength_);
     terrainForm->addRow(QStringLiteral("Flatten height"),flattenTarget_);
-    auto*applyTerrain=new QPushButton(QStringLiteral("Apply Terrain Brush at Scatter Center"),terrainBox);
+    auto*applyTerrain=new QPushButton(QStringLiteral("Apply Terrain Brush at Scatter Center"),terrainBox);applyTerrain->setObjectName(QStringLiteral("world.applyTerrain"));
     terrainForm->addRow(applyTerrain);root->addWidget(terrainBox);
     QPointer<WorldToolsDock> self(this);
     connect(applyTerrain,&QPushButton::clicked,this,[self]{
@@ -61,22 +62,22 @@ WorldToolsDock::WorldToolsDock(QWidget* parent):QWidget(parent){
             static_cast<float>(self->radius_->value()),static_cast<float>(self->terrainStrength_->value()),
             static_cast<float>(self->flattenTarget_->value()));
     });
-    auto* splineBox=new QGroupBox(QStringLiteral("Road / River / Fence Spline"),this);auto* splineForm=new QFormLayout(splineBox);
+    auto* splineBox=new QGroupBox(QStringLiteral("Road / River / Fence Spline"),this);splineBox->setObjectName(QStringLiteral("world.spline"));auto* splineForm=new QFormLayout(splineBox);
     splinePoints_=new QLineEdit(QStringLiteral("0,0,0; 10,0,0; 20,0,10"),splineBox);splinePoints_->setPlaceholderText(QStringLiteral("x,y,z; x,y,z; …"));
     centerY_=makeDouble(0,-100000,100000,1,splineBox);auto* splineSpacing=makeDouble(3,0.1,1000,0.5,splineBox);splineForm->addRow(QStringLiteral("Control points"),splinePoints_);splineForm->addRow(QStringLiteral("Placement height"),centerY_);splineForm->addRow(QStringLiteral("Spacing"),splineSpacing);
-    auto* place=new QPushButton(QStringLiteral("Place Asset Along Spline"),splineBox);splineForm->addRow(place);root->addWidget(splineBox);
+    auto* place=new QPushButton(QStringLiteral("Place Asset Along Spline"),splineBox);place->setObjectName(QStringLiteral("world.placeSpline"));splineForm->addRow(place);root->addWidget(splineBox);
     QPointer<QDoubleSpinBox> splineSpacingPtr(splineSpacing);
     connect(place,&QPushButton::clicked,this,[self,splineSpacingPtr]{
         if(!self||!self->assetPath_||!self->splinePoints_||!splineSpacingPtr||!self->centerY_)return;
         emit self->splinePlacementRequested(self->assetPath_->text(),self->splinePoints_->text(),static_cast<float>(splineSpacingPtr->value()),static_cast<float>(self->centerY_->value()));
     });
-    auto* decalBox=new QGroupBox(QStringLiteral("Surface Decal"),this);auto* decalForm=new QFormLayout(decalBox);
+    auto* decalBox=new QGroupBox(QStringLiteral("Surface Decal"),this);decalBox->setObjectName(QStringLiteral("world.decal"));auto* decalForm=new QFormLayout(decalBox);
     auto* decalRow=new QWidget(decalBox);auto* decalLayout=new QHBoxLayout(decalRow);decalLayout->setContentsMargins(0,0,0,0);
     decalTexture_=new QLineEdit(decalRow);decalTexture_->setPlaceholderText(QStringLiteral("Texture path"));
     auto* decalBrowse=new QPushButton(QStringLiteral("Browse…"),decalRow);decalLayout->addWidget(decalTexture_,1);decalLayout->addWidget(decalBrowse);
     decalSize_=makeDouble(2.4,0.05,1000,0.25,decalBox);decalRotation_=makeDouble(0,-360,360,5,decalBox);
     decalForm->addRow(QStringLiteral("Texture"),decalRow);decalForm->addRow(QStringLiteral("Size"),decalSize_);decalForm->addRow(QStringLiteral("Rotation"),decalRotation_);
-    auto*placeDecal=new QPushButton(QStringLiteral("Place Decal at Scatter Center"),decalBox);decalForm->addRow(placeDecal);root->addWidget(decalBox);
+    auto*placeDecal=new QPushButton(QStringLiteral("Place Decal at Scatter Center"),decalBox);placeDecal->setObjectName(QStringLiteral("world.placeDecal"));decalForm->addRow(placeDecal);root->addWidget(decalBox);
     connect(decalBrowse,&QPushButton::clicked,this,[self]{
         if(!self)return;
         const auto file=QFileDialog::getOpenFileName(self,QStringLiteral("Select Decal Texture"),QString(),QStringLiteral("Images (*.png *.jpg *.jpeg *.dds);;All Files (*.*)"));
@@ -88,6 +89,17 @@ WorldToolsDock::WorldToolsDock(QWidget* parent):QWidget(parent){
     });
     auto* note=new QLabel(QStringLiteral("Generated instances become normal scene entities. Edited cells are marked for HLOD / streaming / navigation rebuild by the runtime authoring queue."),this);note->setWordWrap(true);root->addWidget(note);root->addStretch(1);
 }
+bool WorldToolsDock::focusTool(const QString& toolId) {
+    if (toolId.isEmpty()) return false;
+    if (auto* target = findChild<QWidget*>(toolId)) {
+        target->setFocusPolicy(Qt::StrongFocus);
+        target->setFocus(Qt::OtherFocusReason);
+        target->show();
+        return true;
+    }
+    return false;
+}
+
 void WorldToolsDock::browseAsset(){
     QPointer<WorldToolsDock> self(this);
     const auto path=QFileDialog::getOpenFileName(this,QStringLiteral("Select Mesh Asset"),QString(),QStringLiteral("Mesh Files (*.obj *.mesh *.irrmesh);;All Files (*.*)"));

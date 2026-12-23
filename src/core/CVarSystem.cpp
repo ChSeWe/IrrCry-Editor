@@ -21,6 +21,7 @@ void CVarSystem::registerDefaults() {
     registerBool("r_profiler", true, "Show viewport profiling stats overlay");
     registerFloat("e_timeOfDay", 14.0f, "Environment Time of Day (0..24 hours)");
     registerFloat("e_fogDistance", 180.0f, "Atmospheric fog end distance");
+    registerFloat("e_fogDensity", 0.01f, "Atmospheric fog density");
     registerFloat("p_gravity", -9.81f, "Physics gravity along Y axis");
     registerFloat("g_snapGrid", 0.5f, "Translation snap increment (0 = off)");
     registerFloat("g_snapAngle", 15.0f, "Rotation snap increment in degrees (0 = off)");

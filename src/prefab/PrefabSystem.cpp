@@ -288,13 +288,37 @@ bool PrefabRegistry::validateNodeTree(const std::vector<PrefabNode>& nodes, Diag
 bool PrefabRegistry::instantiate(std::string_view guid, InstantiationSink& sink, Diagnostic* diagnostic) const {
     ResolvedPrefab resolved;
     if (!resolve(guid, resolved, diagnostic)) return false;
+
     std::string error;
-    if (!sink.beginPrefab(resolved, &error)) { setDiagnostic(diagnostic, error.empty() ? "Instantiation sink rejected prefab" : error, std::string(guid)); return false; }
-    bool committed = false;
-    for (const auto& node : resolved.nodes) {
-        if (!sink.createNode(node, &error)) { setDiagnostic(diagnostic, error.empty() ? "Instantiation sink failed to create node" : error, node.localId); sink.endPrefab(false); return false; }
+    bool completionSent = false;
+    try {
+        if (!sink.beginPrefab(resolved, &error)) {
+            sink.endPrefab(false);
+            completionSent = true;
+            setDiagnostic(diagnostic, error.empty() ? "Instantiation sink rejected prefab" : error, std::string(guid));
+            return false;
+        }
+        for (const auto& node : resolved.nodes) {
+            error.clear();
+            if (!sink.createNode(node, &error)) {
+                sink.endPrefab(false);
+                completionSent = true;
+                setDiagnostic(diagnostic, error.empty() ? "Instantiation sink failed to create node" : error, node.localId);
+                return false;
+            }
+        }
+        sink.endPrefab(true);
+        completionSent = true;
+        return true;
+    } catch (const std::exception& exception) {
+        if (!completionSent) sink.endPrefab(false);
+        setDiagnostic(diagnostic, std::string("Prefab instantiation threw and was rolled back: ") + exception.what(), std::string(guid));
+        return false;
+    } catch (...) {
+        if (!completionSent) sink.endPrefab(false);
+        setDiagnostic(diagnostic, "Prefab instantiation threw an unknown exception and was rolled back", std::string(guid));
+        return false;
     }
-    committed = true; sink.endPrefab(committed); return true;
 }
 
 std::string serialize(const PrefabDefinition& d) {

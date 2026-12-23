@@ -293,4 +293,17 @@ void NativeScriptRuntime::onFixedTick(std::uint64_t handle, const ScriptContext&
 void NativeScriptRuntime::onCollisionEnter(std::uint64_t handle, const ScriptContext& ctx) { dispatch(handle, ctx, &NativeScriptClassEntry::onCollisionEnter); }
 void NativeScriptRuntime::onDestroy(std::uint64_t handle, const ScriptContext& ctx) { dispatch(handle, ctx, &NativeScriptClassEntry::onDestroy); }
 
+bool NativeScriptRuntime::invokeCustomFunction(std::uint64_t handle, const ScriptContext& ctx,
+                                               const char* functionName,
+                                               std::span<const ScriptValue> arguments) noexcept {
+    if (functionName == nullptr) return false;
+    const auto instance = instances_.find(handle);
+    if (instance == instances_.end() || instance->second.object == nullptr) return false;
+    const auto entry = entryByGuid_.find(instance->second.classGuid);
+    if (entry == entryByGuid_.end()) return false;
+    const auto invoke = module_.entries[entry->second].invokeCustomFunction;
+    if (invoke == nullptr) return false;
+    return invoke(instance->second.object, &ctx, functionName, arguments.data(), arguments.size());
+}
+
 } // namespace irrcry::scripting

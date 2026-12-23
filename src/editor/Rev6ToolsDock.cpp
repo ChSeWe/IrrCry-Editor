@@ -1,4 +1,5 @@
 #include "editor/Rev6ToolsDock.h"
+#include "editor/EditorIconCatalog.h"
 #include "core/Utf8Path.h"
 
 #include "core/Json.h"
@@ -9,6 +10,7 @@
 #include "assets_format/EAsset.h"
 #include "shader_lang/ShaderCompiler.h"
 #include "material/MaterialGraph.h"
+#include "level/ELevel.h"
 
 #include <QComboBox>
 #include <QCheckBox>
@@ -32,6 +34,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QLineEdit>
+#include <QUuid>
 #include <QInputDialog>
 #include <QMenu>
 #include <QGraphicsLineItem>
@@ -40,9 +43,15 @@
 #include <QColor>
 #include <QColorDialog>
 #include <QDoubleSpinBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QListWidget>
+#include <QListWidgetItem>
 #include <QFormLayout>
 #include <QSignalBlocker>
+#include <QSize>
 #include <QPen>
+#include <QPair>
 #include <QBrush>
 #include <unordered_map>
 
@@ -106,11 +115,46 @@ const char* materialNodeName(material::NodeKind kind) {
 Rev6ToolsDock::Rev6ToolsDock(QWidget* parent):QWidget(parent),projectData_(std::make_unique<ProjectData>()) {
     auto* layout=new QVBoxLayout(this); layout->setContentsMargins(2,2,2,2);
     tabs_=new QTabWidget(this);
-    tabs_->addTab(buildShaderTab(),QStringLiteral("Shader Language"));
-    tabs_->addTab(buildMaterialTab(),QStringLiteral("Material Graph"));
-    tabs_->addTab(buildInputTab(),QStringLiteral("Input Actions"));
-    tabs_->addTab(buildUiTab(),QStringLiteral("Runtime UI Designer"));
-    tabs_->addTab(buildProjectTab(),QStringLiteral("Project / Recovery"));
+    tabs_->addTab(buildShaderTab(), icons::get(QStringLiteral("shader_compile")), QStringLiteral("Shader Language"));
+    tabs_->addTab(buildMaterialTab(), icons::get(QStringLiteral("material_graph")), QStringLiteral("Material Graph"));
+    tabs_->addTab(buildInputTab(), icons::get(QStringLiteral("game_variable")), QStringLiteral("Input Actions"));
+    tabs_->addTab(buildUiTab(), icons::get(QStringLiteral("layout_grid")), QStringLiteral("Runtime UI Designer"));
+    tabs_->addTab(buildProjectTab(), icons::get(QStringLiteral("project_file")), QStringLiteral("Project / Recovery"));
+    tabs_->setIconSize(QSize(18, 18));
+    // Apply the shared concept icon language to every permanent action button.
+    const QList<QPair<QString, QString>> buttonIcons{
+        {QStringLiteral("Open .eshader"), QStringLiteral("open_folder")},
+        {QStringLiteral("Save .eshader"), QStringLiteral("save")},
+        {QStringLiteral("Compile / Validate"), QStringLiteral("shader_compile")},
+        {QStringLiteral("Open .emat"), QStringLiteral("open_folder")},
+        {QStringLiteral("Save .emat"), QStringLiteral("save")},
+        {QStringLiteral("Add Node"), QStringLiteral("add")},
+        {QStringLiteral("Connect Selected"), QStringLiteral("link")},
+        {QStringLiteral("Refresh Graph View"), QStringLiteral("refresh")},
+        {QStringLiteral("Validate / Compile Cache"), QStringLiteral("shader_cache")},
+        {QStringLiteral("Validate JSON"), QStringLiteral("condition_node")},
+        {QStringLiteral("Open Input Map"), QStringLiteral("open_folder")},
+        {QStringLiteral("Save Input Map"), QStringLiteral("save")},
+        {QStringLiteral("Add Widget"), QStringLiteral("add")},
+        {QStringLiteral("Theme"), QStringLiteral("color_controls")},
+        {QStringLiteral("Export .uilayout"), QStringLiteral("build")},
+        {QStringLiteral("Open .eproj"), QStringLiteral("open_folder")},
+        {QStringLiteral("New .eproj"), QStringLiteral("project_file")},
+        {QStringLiteral("Save"), QStringLiteral("save")},
+        {QStringLiteral("Autosave"), QStringLiteral("refresh")},
+        {QStringLiteral("Recover latest"), QStringLiteral("undo")},
+        {QStringLiteral("Build Settings"), QStringLiteral("project_settings")}
+    };
+    for (auto* button : findChildren<QPushButton*>()) {
+        if (button == nullptr) continue;
+        const QString label = button->text().trimmed();
+        for (const auto& mapping : buttonIcons) {
+            if (label.startsWith(mapping.first, Qt::CaseInsensitive)) {
+                icons::applyButtonIcon(button, mapping.second, label, 16);
+                break;
+            }
+        }
+    }
     layout->addWidget(tabs_);
     projectAutosaveTimer_ = new QTimer(this);
     projectAutosaveTimer_->setInterval(120000);
@@ -123,6 +167,17 @@ Rev6ToolsDock::~Rev6ToolsDock() {
     if (projectAutosaveTimer_ != nullptr) {
         projectAutosaveTimer_->stop();
     }
+}
+
+bool Rev6ToolsDock::activateToolPage(const QString& pageName) {
+    if (!tabs_) return false;
+    for (int i = 0; i < tabs_->count(); ++i) {
+        if (tabs_->tabText(i).compare(pageName, Qt::CaseInsensitive) == 0) {
+            tabs_->setCurrentIndex(i);
+            return true;
+        }
+    }
+    return false;
 }
 
 void Rev6ToolsDock::openShaderFile(const QString& path) {
@@ -145,7 +200,8 @@ void Rev6ToolsDock::openMaterialFile(const QString& path) {
 
 QWidget* Rev6ToolsDock::buildShaderTab(){
     auto* page=new QWidget; auto* root=new QVBoxLayout(page); auto* bar=new QHBoxLayout;
-    shaderTarget_=new QComboBox(page);shaderTarget_->addItem("Legacy OpenGL 2.1 / GLSL 1.20","legacy_gl21");shaderTarget_->addItem("Kepler OpenGL 3.3 / GLSL 3.30","kepler_gl33");
+    shaderTarget_=new QComboBox(page);shaderTarget_->addItem("Legacy OpenGL 2.1 / GLSL 1.20","legacy_gl21");shaderTarget_->addItem("Kepler OpenGL 3.3 / GLSL 3.30","kepler_gl33");shaderTarget_->addItem("NVIDIA Kepler OpenGL 3.3 + Program Binary Cache","nvidia_kepler_gl33"); shaderTarget_->setCurrentIndex(2);
+    connect(shaderTarget_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int){ if(shaderTarget_) emit shaderTargetChanged(shaderTarget_->currentData().toString()); });
     auto* open=new QPushButton("Open .eshader");auto* save=new QPushButton("Save .eshader");auto* compile=new QPushButton("Compile / Validate");
     bar->addWidget(shaderTarget_);bar->addWidget(open);bar->addWidget(save);bar->addWidget(compile);root->addLayout(bar);
     auto* split=new QSplitter(Qt::Vertical,page);shaderSource_=new QPlainTextEdit(split);shaderSource_->setPlaceholderText("shader_type spatial;\nvoid fragment() { ALBEDO = vec3(1.0, 0.2, 0.1); }");
@@ -176,7 +232,9 @@ QWidget* Rev6ToolsDock::buildMaterialTab(){
     auto* open=new QPushButton("Open .emat"); auto* save=new QPushButton("Save .emat");
     auto* addNode=new QPushButton("Add Node…"); auto* connectNodes=new QPushButton("Connect Selected…");
     auto* preview=new QPushButton("Refresh Graph View"); auto* compile=new QPushButton("Validate / Compile Cache");
-    auto* target=new QComboBox(page); target->addItem("Legacy GL 2.1 / GLSL 1.20","legacy_gl21"); target->addItem("Kepler GL 3.3 / GLSL 3.30","kepler_gl33"); target->setObjectName("materialTarget");
+    auto* target=new QComboBox(page); target->addItem("Legacy GL 2.1 / GLSL 1.20","legacy_gl21"); target->addItem("Kepler GL 3.3 / GLSL 3.30","kepler_gl33"); target->addItem("NVIDIA Kepler GL 3.3 / Async + Binary Cache","nvidia_kepler_gl33"); target->setCurrentIndex(2); target->setObjectName("materialTarget");
+    connect(target,qOverload<int>(&QComboBox::currentIndexChanged),this,[this,target](int){ if(shaderTarget_){ const QSignalBlocker blocker(shaderTarget_); shaderTarget_->setCurrentIndex(target->currentIndex()); } emit shaderTargetChanged(target->currentData().toString()); });
+    connect(shaderTarget_,qOverload<int>(&QComboBox::currentIndexChanged),this,[target](int index){ const QSignalBlocker blocker(target); target->setCurrentIndex(index); });
     bar->addWidget(target); bar->addWidget(open); bar->addWidget(save); bar->addWidget(addNode); bar->addWidget(connectNodes); bar->addWidget(preview); bar->addWidget(compile); root->addLayout(bar);
     auto* split=new QSplitter(Qt::Vertical,page);
     materialJson_=new QPlainTextEdit(split);
@@ -332,7 +390,8 @@ void Rev6ToolsDock::compileMaterial(){
     material::Graph graph; std::string error;
     if(!material::parseGraphJson(materialJson_->toPlainText().toStdString(),graph,&error)){materialStatus_->setText("Invalid material: "+QString::fromStdString(error));return;}
     auto* targetCombo=findChild<QComboBox*>(QStringLiteral("materialTarget"));
-    const auto target=targetCombo && targetCombo->currentData().toString()=="kepler_gl33" ? shader::Target::KeplerGL33 : shader::Target::LegacyGL21;
+    const auto targetId=targetCombo?targetCombo->currentData().toString():QStringLiteral("legacy_gl21");
+    const auto target=targetId=="legacy_gl21"?shader::Target::LegacyGL21:(targetId=="nvidia_kepler_gl33"?shader::Target::KeplerGL33Nvidia:shader::Target::KeplerGL33);
     // The material editor uses its own target selector stored in the visible selector when available.
     material::Compiler compiler; const auto compiled=compiler.compile(graph,target);
     if(!compiled.shader.success){materialStatus_->setText("Compile failed: "+QString::fromStdString(compiled.diagnostics.empty()?"unknown shader error":compiled.diagnostics.front()));return;}
@@ -346,7 +405,8 @@ void Rev6ToolsDock::compileMaterial(){
 
 void Rev6ToolsDock::compileShader(){
     if(!shaderTarget_||!shaderSource_||!shaderStatus_||!shaderOutput_)return;
-    const auto target=shaderTarget_->currentData().toString()=="legacy_gl21"?shader::Target::LegacyGL21:shader::Target::KeplerGL33;
+    const auto targetId=shaderTarget_->currentData().toString();
+    const auto target=targetId=="legacy_gl21"?shader::Target::LegacyGL21:(targetId=="nvidia_kepler_gl33"?shader::Target::KeplerGL33Nvidia:shader::Target::KeplerGL33);
     const auto text=shaderSource_->toPlainText().toStdString();const auto result=shader::compile(text,target);
     if(!result.success){shaderStatus_->setText(QString("Error at %1:%2 — %3").arg(result.diagnostic.line).arg(result.diagnostic.column).arg(QString::fromStdString(result.diagnostic.message)));shaderOutput_->setPlainText(QString::fromStdString(result.diagnostic.message));return;}
     shaderStatus_->setText(QString("Compiled: %1 uniforms, vertex + fragment stages").arg(result.uniforms.size()));
@@ -522,7 +582,7 @@ void Rev6ToolsDock::exportUiLayout(){
     self->uiStatus_->setText(QString("Exported %1 widgets").arg(ui.widgetCount()-1));
 }
 
-QWidget* Rev6ToolsDock::buildProjectTab(){auto* page=new QWidget;auto* root=new QVBoxLayout(page);auto* row=new QHBoxLayout;auto* browse=new QPushButton("Open .eproj");auto* create=new QPushButton("New .eproj");row->addWidget(browse);row->addWidget(create);root->addLayout(row);projectStatus_=new QLabel("No project open",page);projectStatus_->setWordWrap(true);root->addWidget(projectStatus_);auto* actions=new QHBoxLayout;auto* save=new QPushButton("Save");auto* autosave=new QPushButton("Autosave");auto* recover=new QPushButton("Recover latest");actions->addWidget(save);actions->addWidget(autosave);actions->addWidget(recover);root->addLayout(actions);root->addStretch();
+QWidget* Rev6ToolsDock::buildProjectTab(){auto* page=new QWidget;auto* root=new QVBoxLayout(page);auto* row=new QHBoxLayout;auto* browse=new QPushButton("Open .eproj");auto* create=new QPushButton("New .eproj");row->addWidget(browse);row->addWidget(create);root->addLayout(row);projectStatus_=new QLabel("No project open",page);projectStatus_->setWordWrap(true);root->addWidget(projectStatus_);auto* actions=new QHBoxLayout;auto* save=new QPushButton("Save");auto* autosave=new QPushButton("Autosave");auto* recover=new QPushButton("Recover latest");auto* buildSettings=new QPushButton("Build Settings…");actions->addWidget(save);actions->addWidget(autosave);actions->addWidget(recover);actions->addWidget(buildSettings);root->addLayout(actions);root->addStretch();
     QPointer<Rev6ToolsDock> self(this);
     connect(browse,&QPushButton::clicked,this,[self]{if(!self)return;auto p=QFileDialog::getOpenFileName(self,"Open IrrCry project",{},"IrrCry Project (*.eproj)");if(self&&!p.isEmpty())self->openProject(p);});
     connect(create,&QPushButton::clicked,this,[self]{
@@ -532,9 +592,14 @@ QWidget* Rev6ToolsDock::buildProjectTab(){auto* page=new QWidget;auto* root=new 
         if(!p.endsWith(".eproj"))p+=".eproj";
         const auto projectRoot=QFileInfo(p).absoluteDir();
         if(!projectRoot.mkpath("Scenes")){if(self)QMessageBox::critical(self,"Create project failed","Could not create the Scenes directory.");return;}
-        const auto scenePath=projectRoot.filePath("Scenes/Main.scene");
-        if(!writeFile(scenePath,QStringLiteral("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<CryLevel version=\"1\">\n  <Layers></Layers>\n  <Entities></Entities>\n</CryLevel>\n"))){if(self)QMessageBox::critical(self,"Create project failed","Could not write Scenes/Main.scene.");return;}
-        project::Project x;x.projectId=assetfmt::Guid("irrcry-project:"+p.toUtf8().toStdString());x.name=QFileInfo(p).completeBaseName().toUtf8().toStdString();x.startScene="Scenes/Main.scene";x.assets.push_back({assetfmt::Guid("asset:Scenes/Main.scene"),x.startScene,assetfmt::AssetType::Scene});self->projectData_->value=std::move(x);self->projectPath_=core::pathFromUtf8(p.toUtf8().toStdString());self->projectStore_=std::make_unique<project::ProjectStore>(self->projectPath_);std::string lockError;self->projectLockOwned_=self->projectStore_->acquireLock(&lockError);if(!self->projectLockOwned_){self->projectStatus_->setText("Cannot create project: "+QString::fromStdString(lockError));self->projectStore_.reset();emit self->projectOpened(QString());return;}self->saveProject(false);
+        const auto scenePath=projectRoot.filePath("Scenes/Main.elevel");
+        level::LevelDocument mainLevel;
+        mainLevel.name="Main";
+        const auto levelGuidText=QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+        if(!assetfmt::Guid::parseUuid(levelGuidText,mainLevel.levelGuid)){if(self)QMessageBox::critical(self,"Create project failed","Could not generate the main level GUID.");return;}
+        mainLevel.mode=level::LevelMode::Hybrid;
+        if(!writeFile(scenePath,QString::fromStdString(level::serializeELevel(mainLevel)))){if(self)QMessageBox::critical(self,"Create project failed","Could not write Scenes/Main.elevel.");return;}
+        project::Project x;x.projectId=assetfmt::Guid("irrcry-project:"+p.toUtf8().toStdString());x.name=QFileInfo(p).completeBaseName().toUtf8().toStdString();x.startScene="Scenes/Main.elevel";x.assets.push_back({assetfmt::Guid("asset:Scenes/Main.elevel"),x.startScene,assetfmt::AssetType::Scene});self->projectData_->value=std::move(x);self->projectPath_=core::pathFromUtf8(p.toUtf8().toStdString());self->projectStore_=std::make_unique<project::ProjectStore>(self->projectPath_);std::string lockError;self->projectLockOwned_=self->projectStore_->acquireLock(&lockError);if(!self->projectLockOwned_){self->projectStatus_->setText("Cannot create project: "+QString::fromStdString(lockError));self->projectStore_.reset();emit self->projectOpened(QString());return;}self->saveProject(false);
         // A brand-new project must not inherit stale journal deltas of an older project
         // that lived at the same path; start from a clean, compacted journal.
         if(self->projectStore_){project::journal::Snapshot clean;std::string journalError;(void)self->projectStore_->compactDeltas(clean,&journalError);}
@@ -543,6 +608,7 @@ QWidget* Rev6ToolsDock::buildProjectTab(){auto* page=new QWidget;auto* root=new 
     connect(save,&QPushButton::clicked,this,[self]{if(self) self->saveProject(false);});
     connect(autosave,&QPushButton::clicked,this,[self]{if(self) self->saveProject(true);});
     connect(recover,&QPushButton::clicked,this,[self]{if(self) self->recoverProject();});
+    connect(buildSettings,&QPushButton::clicked,this,[self]{if(self) self->showBuildSettings();});
     return page;
 }
 bool Rev6ToolsDock::openProject(const QString& path) {
@@ -649,5 +715,148 @@ void Rev6ToolsDock::saveProject(bool autosave) {
                                : ("Save failed: " + QString::fromStdString(error)));
 }
 void Rev6ToolsDock::recoverProject(){if(!projectStatus_)return;if(!projectStore_||!projectData_){projectStatus_->setText("No project open");return;}project::Project recovered;std::string from,error;if(!projectStore_->recover(recovered,&from,&error)){projectStatus_->setText("Recovery failed: "+QString::fromStdString(error));return;}projectData_->value=std::move(recovered);projectStatus_->setText("Recovered snapshot: "+QString::fromStdString(from));}
+
+QString Rev6ToolsDock::buildScenePath(std::size_t index, bool enabledOnly) const {
+    if(!projectData_) return {};
+    std::size_t current=0;
+    for(const auto& scene:projectData_->value.scenes) {
+        if(enabledOnly && !scene.enabled) continue;
+        if(current++==index) return QString::fromUtf8(scene.path.data(),static_cast<qsizetype>(scene.path.size()));
+    }
+    return {};
+}
+int Rev6ToolsDock::buildSceneIndex(const QString& path) const {
+    if(!projectData_) return -1;
+    const auto needle=QFileInfo(path).filePath().replace('\\','/').toCaseFolded();
+    std::size_t buildIndex=0;
+    for(const auto& scene:projectData_->value.scenes) {
+        if(!scene.enabled) continue;
+        const auto candidate=QString::fromStdString(scene.path).replace('\\','/').toCaseFolded();
+        if(candidate==needle) return static_cast<int>(buildIndex);
+        ++buildIndex;
+    }
+    return -1;
+}
+int Rev6ToolsDock::adjacentBuildSceneIndex(int currentIndex, int direction) const {
+    if(!projectData_ || direction==0) return -1;
+    const auto enabledCount=static_cast<int>(std::count_if(projectData_->value.scenes.begin(),projectData_->value.scenes.end(),[](const project::BuildScene& scene){return scene.enabled;}));
+    const int next=currentIndex+(direction>0?1:-1);
+    return next>=0&&next<enabledCount?next:-1;
+}
+
+project::Project Rev6ToolsDock::projectSnapshot() const {
+    return projectData_ ? projectData_->value : project::Project{};
+}
+
+QString Rev6ToolsDock::shaderTargetId() const {
+    return shaderTarget_ ? shaderTarget_->currentData().toString() : QStringLiteral("nvidia_kepler_gl33");
+}
+
+void Rev6ToolsDock::showBuildSettings() {
+    if(!projectData_ || !projectStore_ || !projectLockOwned_) {
+        QMessageBox::information(this,QStringLiteral("Build Settings"),QStringLiteral("Open a writable .eproj project before editing Build Settings."));
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Build Settings — Scenes"));
+    dialog.resize(720,520);
+    auto* layout=new QVBoxLayout(&dialog);
+    auto* hint=new QLabel(QStringLiteral("Scenes are built in list order. Index 0 is the startup scene; additional enabled scenes can be loaded by their build index or through Change Level events."),&dialog);
+    hint->setWordWrap(true); layout->addWidget(hint);
+    auto* list=new QListWidget(&dialog); list->setSelectionMode(QAbstractItemView::SingleSelection); layout->addWidget(list,1);
+    auto* buttons=new QHBoxLayout;
+    auto* add=new QPushButton(QStringLiteral("Add Scenes…"),&dialog);
+    auto* remove=new QPushButton(QStringLiteral("Remove"),&dialog);
+    auto* up=new QPushButton(QStringLiteral("Move Up"),&dialog);
+    auto* down=new QPushButton(QStringLiteral("Move Down"),&dialog);
+    auto* open=new QPushButton(QStringLiteral("Open Selected"),&dialog);
+    buttons->addWidget(add);buttons->addWidget(remove);buttons->addWidget(up);buttons->addWidget(down);buttons->addWidget(open);layout->addLayout(buttons);
+    auto renumber=[&]() {
+        const QSignalBlocker blocker(list);
+        int enabledBuildIndex=0;
+        for(int i=0;i<list->count();++i) {
+            auto* item=list->item(i); if(!item) continue;
+            auto flags=item->flags()|Qt::ItemIsEnabled|Qt::ItemIsSelectable;
+            if(i==0) { item->setCheckState(Qt::Checked); flags&=~Qt::ItemIsUserCheckable; }
+            else flags|=Qt::ItemIsUserCheckable;
+            item->setFlags(flags);
+            const bool enabled=i==0 || item->checkState()==Qt::Checked;
+            const QString indexLabel=enabled?QString::number(enabledBuildIndex++):QStringLiteral("—");
+            const QString stateLabel=enabled?(i==0?QStringLiteral("  [Startup]"):QString{}):QStringLiteral("  [Disabled]");
+            item->setText(QStringLiteral("%1    %2%3").arg(indexLabel,item->data(Qt::UserRole).toString(),stateLabel));
+        }
+    };
+    auto refresh=[&]() {
+        list->clear();
+        const auto& scenes=projectData_->value.scenes;
+        for(std::size_t i=0;i<scenes.size();++i) {
+            auto* item=new QListWidgetItem(list);
+            item->setData(Qt::UserRole,QString::fromStdString(scenes[i].path));
+            item->setFlags(item->flags()|Qt::ItemIsUserCheckable);
+            item->setCheckState(scenes[i].enabled?Qt::Checked:Qt::Unchecked);
+        }
+        renumber();
+        if(list->count()>0 && list->currentRow()<0) list->setCurrentRow(0);
+    };
+    connect(list,&QListWidget::itemChanged,&dialog,[&](QListWidgetItem*) { renumber(); });
+    auto collect=[&]() {
+        std::vector<project::BuildScene> result; result.reserve(static_cast<std::size_t>(list->count()));
+        for(int i=0;i<list->count();++i) {
+            auto* item=list->item(i); if(!item) continue;
+            result.push_back({item->data(Qt::UserRole).toString().toUtf8().toStdString(),i==0?true:item->checkState()==Qt::Checked});
+        }
+        return result;
+    };
+    auto selectedPath=[&]() -> QString { auto* item=list->currentItem(); return item?item->data(Qt::UserRole).toString():QString{}; };
+    auto saveCurrent=[&]() -> bool {
+        auto next=collect(); project::Project candidate=projectData_->value; candidate.scenes=std::move(next);std::string error;
+        if(!project::normalizeBuildScenes(candidate,&error)){QMessageBox::warning(&dialog,QStringLiteral("Invalid Build Settings"),QString::fromStdString(error));return false;}
+        for(const auto& scene:candidate.scenes) {
+            if(std::none_of(candidate.assets.begin(),candidate.assets.end(),[&](const project::ProjectAsset& a){return a.path==scene.path;}))
+                candidate.assets.push_back({assetfmt::Guid("asset:"+scene.path),scene.path,assetfmt::AssetType::Scene});
+        }
+        if(!projectStore_->save(candidate,&error)){QMessageBox::warning(&dialog,QStringLiteral("Save Build Settings Failed"),QString::fromStdString(error));return false;}
+        projectData_->value=std::move(candidate);
+        projectStatus_->setText(QStringLiteral("Build Settings saved — %1 scenes, startup: %2").arg(projectData_->value.scenes.size()).arg(QString::fromStdString(projectData_->value.startScene)));
+        emit buildSettingsChanged();
+        return true;
+    };
+    connect(add,&QPushButton::clicked,&dialog,[&]() {
+        const QString root=QFileInfo(QString::fromStdString(core::pathToUtf8(projectPath_))).absolutePath();
+        const auto files=QFileDialog::getOpenFileNames(&dialog,QStringLiteral("Add scenes to Build Settings"),root,
+            QStringLiteral("Scene Files (*.elevel *.tscn *.crylevel *.scene *.xml)"));
+        for(const auto& file:files) {
+            const QString relative=QDir(root).relativeFilePath(file).replace('\\','/');
+            if(relative.isEmpty() || relative==QStringLiteral("..") || relative.startsWith(QStringLiteral("../")) || QFileInfo(relative).isAbsolute()) {
+                QMessageBox::warning(&dialog,QStringLiteral("Scene outside project"),QStringLiteral("Build scenes must be inside the project directory:\n%1").arg(file));
+                continue;
+            }
+            bool exists=false; for(int i=0;i<list->count();++i) if(list->item(i)->data(Qt::UserRole).toString().compare(relative,Qt::CaseInsensitive)==0) exists=true;
+            if(exists) continue;
+            auto* item=new QListWidgetItem(list); item->setData(Qt::UserRole,relative); item->setFlags(item->flags()|Qt::ItemIsUserCheckable);item->setCheckState(Qt::Checked);
+            item->setText(QStringLiteral("%1    %2").arg(list->count()-1).arg(relative));list->setCurrentItem(item);
+        }
+        renumber();
+    });
+    connect(remove,&QPushButton::clicked,&dialog,[&]() { const int row=list->currentRow(); if(row<=0)return; delete list->takeItem(row); renumber(); });
+    connect(up,&QPushButton::clicked,&dialog,[&]() { const int row=list->currentRow();if(row<=1)return;auto* item=list->takeItem(row);list->insertItem(row-1,item);renumber();list->setCurrentRow(row-1); });
+    connect(down,&QPushButton::clicked,&dialog,[&]() { const int row=list->currentRow();if(row<0||row>=list->count()-1)return;auto* item=list->takeItem(row);list->insertItem(row+1,item);renumber();list->setCurrentRow(row+1); });
+    connect(open,&QPushButton::clicked,&dialog,[&]() {
+        const int row=list->currentRow();
+        const auto path=selectedPath();
+        if(path.isEmpty()||row<0||list->item(row)->checkState()!=Qt::Checked) return;
+        if(!saveCurrent()) return;
+        int buildIndex=0;
+        for(int i=0;i<row;++i) if(list->item(i)->checkState()==Qt::Checked) ++buildIndex;
+        emit buildSceneRequested(path,buildIndex);
+    });
+    refresh();
+    auto* box=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel,&dialog);layout->addWidget(box);
+    connect(box,&QDialogButtonBox::accepted,&dialog,[&]() {
+        if(saveCurrent()) dialog.accept();
+    });
+    connect(box,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    dialog.exec();
+}
 
 } // namespace irrcry::editor

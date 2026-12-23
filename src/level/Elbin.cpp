@@ -1257,6 +1257,7 @@ bool parse(std::span<const std::byte> bytes, LevelDocument& out, std::string* er
                 const auto parentId = r.u64();
                 const auto assetOfs = r.u32(); const auto assetLen = r.u32();
                 const auto flags = r.u32();
+                (void)flags; // Reserved by ENTE v1; retained for forward-compatible decoding.
                 (void)r.u32();
                 const auto entity = entityIndex.find(id);
                 if (entity == entityIndex.end()) continue;

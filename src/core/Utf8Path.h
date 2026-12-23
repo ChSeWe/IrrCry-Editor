@@ -11,7 +11,8 @@ namespace irrcry::core {
 [[nodiscard]] inline std::filesystem::path pathFromUtf8(std::string_view value) {
     std::u8string encoded;
     encoded.reserve(value.size());
-    for (const unsigned char byte : value) encoded.push_back(static_cast<char8_t>(byte));
+    for (const char rawByte : value)
+        encoded.push_back(static_cast<char8_t>(static_cast<unsigned char>(rawByte)));
     return std::filesystem::path(encoded);
 }
 

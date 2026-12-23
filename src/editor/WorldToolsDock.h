@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QWidget>
+#include <QString>
 
 class QLineEdit;
 class QComboBox;
@@ -13,6 +14,7 @@ class WorldToolsDock final : public QWidget {
     Q_OBJECT
 public:
     explicit WorldToolsDock(QWidget* parent = nullptr);
+    bool focusTool(const QString& toolId);
 signals:
     void scatterRequested(const QString& assetPath, int count, float centerX, float centerZ,
                           float radius, float spacing, quint32 seed,

@@ -8,6 +8,13 @@ project("IrrCry Editor"
     DESCRIPTION "Modular 2D/3D game-engine framework and Qt6 graph editor using Irrlicht 1.8.5"
     LANGUAGES C CXX
 )
+# The plugin ABI fingerprint intentionally includes compiler/toolchain, target
+# architecture, pointer width and the public plugin contract revision. A plugin
+# built with a different ABI must not be loaded into this process.
+set(IRRCRY_PLUGIN_ABI_DESCRIPTOR
+    "IrrCryPluginABI/v1;EngineGamePlugin/v1;TypeDescriptor/v1;BuildPipeline/v1;EditorExtension=org.irrcry.editor.IEditorExtension/1.0;CXX=${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION};System=${CMAKE_SYSTEM_NAME};Processor=${CMAKE_SYSTEM_PROCESSOR};PointerBytes=${CMAKE_SIZEOF_VOID_P};CXXStandard=20;QtMajor=6")
+string(SHA256 IRRCRY_PLUGIN_ABI_HASH "${IRRCRY_PLUGIN_ABI_DESCRIPTOR}")
+file(WRITE "${CMAKE_BINARY_DIR}/irrcry_plugin_abi_hash.txt" "${IRRCRY_PLUGIN_ABI_HASH}\n")
 include(cmake/import.cmake)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -61,6 +68,7 @@ option(IRRCRY_ENABLE_UNITY_BUILD "Enable CMake unity builds for project-owned ta
 option(IRRCRY_ENABLE_PCH "Enable precompiled headers for project-owned targets" OFF)
 option(IRRCRY_USE_COMPILER_CACHE "Use ccache or sccache when available" OFF)
 option(IRRCRY_WARNINGS_AS_ERRORS "Treat project-owned compiler warnings as errors" OFF)
+option(IRRCRY_ENABLE_EXTENDED_WARNINGS "Enable extended diagnostics on project-owned C/C++ targets" ON)
 option(IRRCRY_ENABLE_STATIC_ANALYSIS "Run clang-tidy on project-owned C++ targets" OFF)
 option(IRRCRY_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer on supported compilers" OFF)
 option(IRRCRY_ENABLE_JOLT_DEBUG_RENDERER "Enable Jolt debug renderer (adds code and runtime overhead)" OFF)
@@ -76,6 +84,7 @@ option(ENABLE_SHADER_HOT_TIERING "Build specialized .eshader tier variants and w
 option(ENABLE_PROJECT_DELTA_JOURNAL "Enable project delta journaling and binary snapshots" ON)
 option(SYCL_INSTANT_SUBMISSION "Prefer AdaptiveCpp direct submission for frame-critical upscaling" ON)
 option(IRRCRY_ENABLE_CUDA_SM30_NR "Build the optional OpenDLSS-NR CUDA SM30 backend (CUDA 10.1.x + CC 3.x)" OFF)
+option(IRRCRY_REQUIRE_PRODUCT_SDKS "Require Windows editor/engine targets, Lua 5.4 and LZ4 for a full product build" OFF)
 option(IRRCRY_BUILD_CUDA_SM30_HOST_TESTS "Build the OpenDLSS-NR portable host verification suite" "${IRRCRY_BUILD_TESTS}")
 option(ENABLE_INSTANT_RADIANCE_CACHE "Build the short-lived spatial radiance cache" ON)
 option(ENABLE_VIRTUAL_GEOMETRY "Build optional meshlet/virtualized-geometry path" OFF)
@@ -183,12 +192,30 @@ set(IRRCRY_PGO_MODE "OFF" CACHE STRING "Profile Guided Optimization mode: OFF, G
 set_property(CACHE IRRCRY_PGO_MODE PROPERTY STRINGS OFF GENERATE USE)
 set(IRRCRY_PGO_DIR "${CMAKE_BINARY_DIR}/pgo" CACHE PATH "Directory used for PGO training data")
 set(IRRCRY_PGO_PROFILE "" CACHE FILEPATH "Merged Clang .profdata file (Clang PGO USE mode)")
+
+include(cmake/FeaturePluginOptions.cmake)
 set(IRRLICHT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/irrlicht-1.8.5" CACHE PATH "Irrlicht 1.8.5 SDK root")
 
 if(IRRCRY_BUILD_EDITOR)
     set(IRRCRY_BUILD_ENGINE ON CACHE BOOL "Editor requires the engine library" FORCE)
     set(IRRCRY_BUILD_GRAPH_EDITOR ON CACHE BOOL "Editor includes the Qt6 graph editor" FORCE)
     set(IRRCRY_BUILD_DEV_TOOLS ON CACHE BOOL "Editor includes developer command-line tools" FORCE)
+endif()
+
+# A full product profile is the native Windows x64 editor + engine distribution.
+# Linux/headless CI remains supported with this acceptance gate disabled.
+if(IRRCRY_REQUIRE_PRODUCT_SDKS AND (NOT CMAKE_HOST_WIN32 OR NOT WIN32))
+    message(FATAL_ERROR
+        "IRRCRY_REQUIRE_PRODUCT_SDKS=ON requires a native Windows host and Windows target for the x64 release profile. "
+        "Use the headless developer/test profile with IRRCRY_REQUIRE_PRODUCT_SDKS=OFF.")
+endif()
+if(IRRCRY_REQUIRE_PRODUCT_SDKS AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "The full product profile requires a 64-bit Windows toolchain.")
+endif()
+if(IRRCRY_REQUIRE_PRODUCT_SDKS AND (NOT IRRCRY_BUILD_EDITOR OR NOT IRRCRY_BUILD_ENGINE))
+    message(FATAL_ERROR
+        "IRRCRY_REQUIRE_PRODUCT_SDKS=ON requires IRRCRY_BUILD_EDITOR=ON and IRRCRY_BUILD_ENGINE=ON. "
+        "Use the headless developer/test profile with IRRCRY_REQUIRE_PRODUCT_SDKS=OFF.")
 endif()
 
 if(NOT IRRCRY_JOLT_SIMD STREQUAL "SSE2" AND NOT IRRCRY_JOLT_SIMD STREQUAL "AVX")
@@ -295,7 +322,36 @@ add_library(IrrCryEditorCore STATIC
 )
 target_include_directories(IrrCryEditorCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(IrrCryEditorCore PUBLIC cxx_std_20)
+set_target_properties(IrrCryEditorCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
 irrcry_configure_target(IrrCryEditorCore)
+
+# Deterministic extension build graph and split editor/game plugin foundation.
+# These targets are Qt-free so command-line cooks and standalone runtimes can
+# register the same plugin build steps as the desktop editor.
+add_library(IrrCryEditorBuildPipeline STATIC
+    src/build/BuildPipeline.h
+    src/build/BuildPipeline.cpp
+)
+target_include_directories(IrrCryEditorBuildPipeline PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_features(IrrCryEditorBuildPipeline PUBLIC cxx_std_20)
+target_link_libraries(IrrCryEditorBuildPipeline PUBLIC IrrCryEditorCore)
+set_target_properties(IrrCryEditorBuildPipeline PROPERTIES POSITION_INDEPENDENT_CODE ON)
+irrcry_configure_target(IrrCryEditorBuildPipeline)
+
+add_library(IrrCryEditorPlugins STATIC
+    src/plugins/PluginManifest.h
+    src/plugins/PluginManifest.cpp
+    src/plugins/PluginRuntime.h
+    src/plugins/PluginRuntime.cpp
+    src/plugins/GamePluginModuleApi.h
+    src/plugins/DynamicGamePluginLoader.h
+    src/plugins/DynamicGamePluginLoader.cpp
+)
+target_include_directories(IrrCryEditorPlugins PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_features(IrrCryEditorPlugins PUBLIC cxx_std_20)
+target_compile_definitions(IrrCryEditorPlugins PUBLIC "IRRCRY_PLUGIN_ABI_HASH=\"${IRRCRY_PLUGIN_ABI_HASH}\"")
+target_link_libraries(IrrCryEditorPlugins PUBLIC IrrCryEditorCore IrrCryEditorBuildPipeline ${CMAKE_DL_LIBS})
+irrcry_configure_target(IrrCryEditorPlugins)
 
 # -----------------------------------------------------------------------------
 # 1a. Event system (Qt-/Irrlicht-free)
@@ -319,17 +375,22 @@ target_include_directories(IrrCryEditorAssetFormat PUBLIC "${CMAKE_CURRENT_SOURC
 target_compile_features(IrrCryEditorAssetFormat PUBLIC cxx_std_20)
 # Optional, explicitly discovered codecs. Builds remain fully usable with raw chunks
 # when a codec is not installed; no downloads are performed during configure/build.
+set(IRRCRY_EASSET_CODEC_AVAILABLE OFF)
+set(IRRCRY_EASSET_LZ4_AVAILABLE OFF)
 find_package(PkgConfig QUIET)
 if(PkgConfig_FOUND)
     pkg_check_modules(IRRCRY_LZ4 QUIET IMPORTED_TARGET liblz4)
     pkg_check_modules(IRRCRY_ZSTD QUIET IMPORTED_TARGET libzstd)
 endif()
 if(TARGET PkgConfig::IRRCRY_LZ4)
+    set(IRRCRY_EASSET_CODEC_AVAILABLE ON)
+    set(IRRCRY_EASSET_LZ4_AVAILABLE ON)
     target_link_libraries(IrrCryEditorAssetFormat PRIVATE PkgConfig::IRRCRY_LZ4)
     target_compile_definitions(IrrCryEditorAssetFormat PRIVATE IRRCRY_HAVE_LZ4=1)
     message(STATUS "IrrCry .easset LZ4 compression enabled")
 endif()
 if(TARGET PkgConfig::IRRCRY_ZSTD)
+    set(IRRCRY_EASSET_CODEC_AVAILABLE ON)
     target_link_libraries(IrrCryEditorAssetFormat PRIVATE PkgConfig::IRRCRY_ZSTD)
     target_compile_definitions(IrrCryEditorAssetFormat PRIVATE IRRCRY_HAVE_ZSTD=1)
     message(STATUS "IrrCry .easset Zstd compression enabled")
@@ -344,6 +405,8 @@ if(NOT TARGET PkgConfig::IRRCRY_LZ4)
         set(IRRCRY_LZ4_LIBRARY "")
     endif()
     if(IRRCRY_LZ4_INCLUDE_DIR AND IRRCRY_LZ4_LIBRARY)
+        set(IRRCRY_EASSET_CODEC_AVAILABLE ON)
+        set(IRRCRY_EASSET_LZ4_AVAILABLE ON)
         target_include_directories(IrrCryEditorAssetFormat PRIVATE "${IRRCRY_LZ4_INCLUDE_DIR}")
         target_link_libraries(IrrCryEditorAssetFormat PRIVATE "${IRRCRY_LZ4_LIBRARY}")
         target_compile_definitions(IrrCryEditorAssetFormat PRIVATE IRRCRY_HAVE_LZ4=1)
@@ -360,6 +423,7 @@ if(NOT TARGET PkgConfig::IRRCRY_ZSTD)
         set(IRRCRY_ZSTD_LIBRARY "")
     endif()
     if(IRRCRY_ZSTD_INCLUDE_DIR AND IRRCRY_ZSTD_LIBRARY)
+        set(IRRCRY_EASSET_CODEC_AVAILABLE ON)
         target_include_directories(IrrCryEditorAssetFormat PRIVATE "${IRRCRY_ZSTD_INCLUDE_DIR}")
         target_link_libraries(IrrCryEditorAssetFormat PRIVATE "${IRRCRY_ZSTD_LIBRARY}")
         target_compile_definitions(IrrCryEditorAssetFormat PRIVATE IRRCRY_HAVE_ZSTD=1)
@@ -368,8 +432,22 @@ if(NOT TARGET PkgConfig::IRRCRY_ZSTD)
 endif()
 irrcry_configure_target(IrrCryEditorAssetFormat)
 
+# Project-wide, persistent GUID registry shared by the Asset Browser, importer
+# and command-line asset/export tools. It is intentionally Qt-free.
+add_library(IrrCryEditorAssetDatabase STATIC
+    src/assets/AssetDatabase.h
+    src/assets/AssetDatabase.cpp
+    src/assets/AssetRedirects.h
+    src/assets/AssetRedirects.cpp
+)
+target_include_directories(IrrCryEditorAssetDatabase PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_features(IrrCryEditorAssetDatabase PUBLIC cxx_std_20)
+target_link_libraries(IrrCryEditorAssetDatabase PUBLIC IrrCryEditorCore IrrCryEditorAssetFormat)
+irrcry_configure_target(IrrCryEditorAssetDatabase)
+
 if(IRRCRY_ENABLE_SHADER_COMPILER AND ENABLE_SHADER_COMPILER)
     add_library(IrrCryEditorShaderLang STATIC src/shader_lang/ShaderCompiler.cpp src/shader_lang/ShaderCompiler.h
+        src/shader_lang/ShaderIncludes.cpp src/shader_lang/ShaderIncludes.h
         $<$<BOOL:${IRRCRY_ENABLE_SHADER_HOT_TIERING}>:src/shader_lang/tiers/TierVariantCompiler.cpp>
         $<$<BOOL:${IRRCRY_ENABLE_SHADER_HOT_TIERING}>:src/shader_lang/tiers/TierVariantCompiler.h>
         $<$<BOOL:${IRRCRY_ENABLE_SHADER_HOT_TIERING}>:src/shader_lang/tiers/WarmupManifest.cpp>
@@ -383,7 +461,7 @@ if(IRRCRY_ENABLE_SHADER_COMPILER AND ENABLE_SHADER_COMPILER)
 endif()
 
 if(IRRCRY_ENABLE_PROJECT_FORMAT)
-    add_library(IrrCryEditorProject STATIC src/project/ProjectFile.cpp src/project/ProjectFile.h src/core/Json.h
+    add_library(IrrCryEditorProject STATIC src/project/ProjectFile.cpp src/project/ProjectFile.h src/project/SceneSequence.cpp src/project/SceneSequence.h src/core/Json.h
         src/project/journal/DeltaJournal.cpp src/project/journal/DeltaJournal.h
         src/project/journal/BinarySnapshot.cpp src/project/journal/BinarySnapshot.h
         src/project/journal/DeltaPayload.cpp src/project/journal/DeltaPayload.h)
@@ -406,6 +484,15 @@ endif()
 # Revision 9: animated sprites/materials, dedicated 2D service, optional compute
 # -----------------------------------------------------------------------------
 find_package(Threads REQUIRED)
+if(TARGET IrrCryEditorShaderLang AND IRRCRY_PLUGIN_NVIDIA_GL33_SHADER_RUNTIME)
+    add_library(IrrCryEditorNvidiaGL33 STATIC
+        src/shader_lang/NvidiaShaderRuntime.h
+        src/shader_lang/NvidiaShaderRuntime.cpp)
+    target_include_directories(IrrCryEditorNvidiaGL33 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_features(IrrCryEditorNvidiaGL33 PUBLIC cxx_std_20)
+    target_link_libraries(IrrCryEditorNvidiaGL33 PUBLIC IrrCryEditorShaderLang Threads::Threads)
+    irrcry_configure_target(IrrCryEditorNvidiaGL33)
+endif()
 add_library(IrrCryEditorSpriteAnimation STATIC
     src/animation/sprite/AnimatedSprite.h src/animation/sprite/AnimatedSprite.cpp)
 target_include_directories(IrrCryEditorSpriteAnimation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -597,7 +684,10 @@ if(IRRCRY_ENABLE_ASSETS)
     irrcry_add_runtime_module(IrrCryEditorAssets src/runtime/AssetManager.cpp)
     target_link_libraries(IrrCryEditorAssets PUBLIC Threads::Threads IrrCryEditorAssetFormat)
 endif()
-add_library(IrrCryEditorTimeline STATIC src/engine/TrackViewService.h src/engine/TrackViewService.cpp)
+add_library(IrrCryEditorTimeline STATIC
+    src/engine/TrackViewService.h src/engine/TrackViewService.cpp
+    src/engine/EnvironmentSettings.h
+    src/engine/EnvironmentPreset.h src/engine/EnvironmentPreset.cpp)
 target_include_directories(IrrCryEditorTimeline PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(IrrCryEditorTimeline PUBLIC cxx_std_20)
 target_link_libraries(IrrCryEditorTimeline PUBLIC IrrCryEditorCore)
@@ -801,19 +891,25 @@ if(IRRCRY_ENABLE_LEVEL_FORMAT OR IRRCRY_ENABLE_GRAPH_CLASSES OR IRRCRY_ENABLE_SC
             target_include_directories(IrrCryEditorLevel PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
             target_compile_definitions(IrrCryEditorLevel PUBLIC IRRCRY_HAVE_LEVEL_FORMAT=1)
             target_link_libraries(IrrCryEditorLevel PUBLIC IrrCryEditorScripting IrrCryEditorEvents)
-            # LZ4/Zstd chunk codecs for .elbin, discovered like the .easset codecs.
+            # Required LZ4 plus optional Zstd chunk codecs for .elbin, discovered like the .easset codecs.
+            set(IRRCRY_LEVEL_CODEC_AVAILABLE OFF)
+            set(IRRCRY_LEVEL_LZ4_AVAILABLE OFF)
             find_package(PkgConfig QUIET)
             if(PKG_CONFIG_FOUND)
                 pkg_check_modules(IRRCRY_LEVEL_LZ4 QUIET IMPORTED_TARGET liblz4)
                 pkg_check_modules(IRRCRY_LEVEL_ZSTD QUIET IMPORTED_TARGET libzstd)
             endif()
             if(TARGET PkgConfig::IRRCRY_LEVEL_LZ4)
+                set(IRRCRY_LEVEL_CODEC_AVAILABLE ON)
+                set(IRRCRY_LEVEL_LZ4_AVAILABLE ON)
                 target_link_libraries(IrrCryEditorLevel PRIVATE PkgConfig::IRRCRY_LEVEL_LZ4)
                 target_compile_definitions(IrrCryEditorLevel PRIVATE IRRCRY_LEVEL_HAVE_LZ4=1)
             else()
                 find_path(IRRCRY_LEVEL_LZ4_INCLUDE_DIR lz4.h)
                 find_library(IRRCRY_LEVEL_LZ4_LIBRARY NAMES lz4 liblz4)
                 if(IRRCRY_LEVEL_LZ4_INCLUDE_DIR AND IRRCRY_LEVEL_LZ4_LIBRARY)
+                    set(IRRCRY_LEVEL_CODEC_AVAILABLE ON)
+                    set(IRRCRY_LEVEL_LZ4_AVAILABLE ON)
                     target_include_directories(IrrCryEditorLevel PRIVATE "${IRRCRY_LEVEL_LZ4_INCLUDE_DIR}")
                     target_link_libraries(IrrCryEditorLevel PRIVATE "${IRRCRY_LEVEL_LZ4_LIBRARY}")
                     target_compile_definitions(IrrCryEditorLevel PRIVATE IRRCRY_LEVEL_HAVE_LZ4=1)
@@ -822,12 +918,14 @@ if(IRRCRY_ENABLE_LEVEL_FORMAT OR IRRCRY_ENABLE_GRAPH_CLASSES OR IRRCRY_ENABLE_SC
                 endif()
             endif()
             if(TARGET PkgConfig::IRRCRY_LEVEL_ZSTD)
+                set(IRRCRY_LEVEL_CODEC_AVAILABLE ON)
                 target_link_libraries(IrrCryEditorLevel PRIVATE PkgConfig::IRRCRY_LEVEL_ZSTD)
                 target_compile_definitions(IrrCryEditorLevel PRIVATE IRRCRY_LEVEL_HAVE_ZSTD=1)
             else()
                 find_path(IRRCRY_LEVEL_ZSTD_INCLUDE_DIR zstd.h)
                 find_library(IRRCRY_LEVEL_ZSTD_LIBRARY NAMES zstd libzstd)
                 if(IRRCRY_LEVEL_ZSTD_INCLUDE_DIR AND IRRCRY_LEVEL_ZSTD_LIBRARY)
+                    set(IRRCRY_LEVEL_CODEC_AVAILABLE ON)
                     target_include_directories(IrrCryEditorLevel PRIVATE "${IRRCRY_LEVEL_ZSTD_INCLUDE_DIR}")
                     target_link_libraries(IrrCryEditorLevel PRIVATE "${IRRCRY_LEVEL_ZSTD_LIBRARY}")
                     target_compile_definitions(IrrCryEditorLevel PRIVATE IRRCRY_LEVEL_HAVE_ZSTD=1)
@@ -839,6 +937,21 @@ if(IRRCRY_ENABLE_LEVEL_FORMAT OR IRRCRY_ENABLE_GRAPH_CLASSES OR IRRCRY_ENABLE_SC
             list(APPEND IRRCRY_RUNTIME_MODULE_TARGETS IrrCryEditorLevel)
         endif()
     endif()
+endif()
+
+# Full product builds must not silently fall back to raw-only containers or omit Lua.
+# Headless tests and dependency-light developer tools can leave this gate OFF.
+if(IRRCRY_REQUIRE_PRODUCT_SDKS)
+    if(NOT IRRCRY_ENABLE_SCRIPTING_LUA OR NOT IRRCRY_HAVE_LUA)
+        message(FATAL_ERROR
+            "IRRCRY_REQUIRE_PRODUCT_SDKS=ON requires the Lua 5.4 backend and SDK. "
+            "Install Lua 5.4 (headers + library) or disable the full-product gate for headless tests.")
+    endif()
+    if(NOT IRRCRY_ENABLE_LEVEL_FORMAT OR NOT IRRCRY_EASSET_LZ4_AVAILABLE OR NOT IRRCRY_LEVEL_LZ4_AVAILABLE)
+        message(FATAL_ERROR
+            "IRRCRY_REQUIRE_PRODUCT_SDKS=ON requires .elevel/.elbin and linked LZ4 support in both .easset and .elbin targets. Zstd remains optional; zlib is not implemented in this source snapshot.")
+    endif()
+    message(STATUS "IrrCry full-product SDK contract satisfied: Lua 5.4 + LZ4 (.easset and .elbin)")
 endif()
 
 # Runtime subsystems publish stable profiler scopes. Profiler itself becomes a
@@ -857,6 +970,9 @@ if(IRRCRY_RUNTIME_MODULE_TARGETS)
     target_link_libraries(IrrCryEditorRuntime INTERFACE ${IRRCRY_RUNTIME_MODULE_TARGETS})
 endif()
 target_include_directories(IrrCryEditorRuntime INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+if(TARGET IrrCryEditorNvidiaGL33)
+    target_link_libraries(IrrCryEditorRuntime INTERFACE IrrCryEditorNvidiaGL33)
+endif()
 
 # Audio control layer is independent of Irrlicht. When disabled, the same API
 # remains available through a null backend so headless/server builds still link.
@@ -875,6 +991,46 @@ endif()
 irrcry_configure_target(IrrCryEditorAudio)
 if(TARGET IrrCryEditorProfiler)
     target_link_libraries(IrrCryEditorAudio PUBLIC IrrCryEditorProfiler)
+endif()
+
+# Optional render-side feature bundles. These are isolated Qt-free static
+# modules; the feature-plugin registry decides whether a target is linked into
+# the editor and/or exported game.
+if(IRRCRY_PLUGIN_SHADOW_MESH OR IRRCRY_PLUGIN_MULTI_MESH_INSTANCING)
+    add_library(IrrCryEditorRenderUtilities STATIC)
+    if(IRRCRY_PLUGIN_SHADOW_MESH)
+        target_sources(IrrCryEditorRenderUtilities PRIVATE src/render/ShadowMesh.h src/render/ShadowMesh.cpp)
+    endif()
+    if(IRRCRY_PLUGIN_MULTI_MESH_INSTANCING)
+        target_sources(IrrCryEditorRenderUtilities PRIVATE src/render/MultiMeshPool.h src/render/MultiMeshPool.cpp)
+    endif()
+    target_include_directories(IrrCryEditorRenderUtilities PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_features(IrrCryEditorRenderUtilities PUBLIC cxx_std_20)
+    target_link_libraries(IrrCryEditorRenderUtilities PUBLIC IrrCryEditorCore)
+    target_compile_definitions(IrrCryEditorRenderUtilities PUBLIC
+        IRRCRY_PLUGIN_SHADOW_MESH=$<BOOL:${IRRCRY_PLUGIN_SHADOW_MESH}>
+        IRRCRY_PLUGIN_MULTI_MESH_INSTANCING=$<BOOL:${IRRCRY_PLUGIN_MULTI_MESH_INSTANCING}>)
+    irrcry_configure_target(IrrCryEditorRenderUtilities)
+endif()
+
+# Cross-domain editor authoring systems. These Qt-free models power the
+# CryDesigner, vegetation, material/particle, animation, AI and ACE workflows;
+# the desktop UI is a client of these same serializable documents.
+if(TARGET IrrCryEditorWorldTools AND TARGET IrrCryEditorMaterial AND TARGET IrrCryEditorVFX AND TARGET IrrCryEditorAnimation)
+    add_library(IrrCryEditorAuthoring STATIC
+        src/authoring/DesignerMesh.h src/authoring/DesignerMesh.cpp
+        src/authoring/WorldAuthoring.h src/authoring/WorldAuthoring.cpp
+        src/authoring/AssetAuthoring.h src/authoring/AssetAuthoring.cpp
+        src/authoring/AIWorkflows.h src/authoring/AIWorkflows.cpp
+        src/authoring/CharacterAuthoring.h src/authoring/CharacterAuthoring.cpp
+        src/authoring/AudioControls.h src/authoring/AudioControls.cpp
+    )
+    target_include_directories(IrrCryEditorAuthoring PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_features(IrrCryEditorAuthoring PUBLIC cxx_std_20)
+    target_link_libraries(IrrCryEditorAuthoring PUBLIC
+        IrrCryEditorCore IrrCryEditorGraph IrrCryEditorWorldTools
+        IrrCryEditorMaterial IrrCryEditorVFX IrrCryEditorAnimation)
+    irrcry_configure_target(IrrCryEditorAuthoring)
 endif()
 
 if(IRRCRY_ENABLE_NETWORKING)
@@ -916,6 +1072,8 @@ if(IRRCRY_BUILD_ENGINE)
     target_include_directories(IrrCryEditorEngine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(IrrCryEditorEngine PUBLIC
         IrrCryEditorCore
+        IrrCryEditorBuildPipeline
+        IrrCryEditorPlugins
         IrrCryEditorGraph
         IrrCryEditorPhysics3D
         IrrCryEditorPhysics2D
@@ -937,6 +1095,9 @@ if(IRRCRY_BUILD_ENGINE)
             target_link_libraries(IrrCryEditorEngine PUBLIC ${_rev8_target})
         endif()
     endforeach()
+    if(TARGET IrrCryEditorAuthoring)
+        target_link_libraries(IrrCryEditorEngine PUBLIC IrrCryEditorAuthoring)
+    endif()
     if(IRRCRY_ENABLE_NETWORKING)
         target_link_libraries(IrrCryEditorEngine PUBLIC IrrCryEditorNetwork)
     endif()
@@ -981,7 +1142,7 @@ if(IRRCRY_BUILD_GRAPH_EDITOR)
     set(CMAKE_AUTORCC ON)
     set(CMAKE_AUTOUIC ON)
 
-    find_package(Qt6 6.2 REQUIRED COMPONENTS Widgets)
+    find_package(Qt6 6.12 REQUIRED COMPONENTS Widgets)
     if(COMMAND qt_standard_project_setup)
         qt_standard_project_setup()
     endif()
@@ -1000,8 +1161,58 @@ if(IRRCRY_BUILD_GRAPH_EDITOR)
     irrcry_configure_target(IrrCryEditorGraphEditor)
 endif()
 
+# -----------------------------------------------------------------------------
+# 3b. Optional UE/Unity/Godot-inspired feature plugin bundles
+# -----------------------------------------------------------------------------
+include(cmake/FeaturePlugins.cmake)
+set(SUBSTANCE_SDK_ROOT "" CACHE PATH "Licensed Adobe Substance SDK root")
+set(SCALEFORM_GFX_SDK_ROOT "" CACHE PATH "Licensed Scaleform GFx SDK root")
+set(WWISE_SDK_ROOT "" CACHE PATH "Licensed Audiokinetic Wwise SDK root")
+set(FMOD_SDK_ROOT "" CACHE PATH "Licensed FMOD Studio SDK root")
+set(ADX2_SDK_ROOT "" CACHE PATH "Licensed CRI ADX2 SDK root")
+
+irrcry_register_feature_plugin(ID Plugin_EnhancedInput OPTION IRRCRY_PLUGIN_ENHANCED_INPUT TYPE Runtime CATEGORY Input PHASE PreConfig DEFAULT ON DESCRIPTION "Input Actions, mapping contexts, triggers, modifiers and runtime remapping" TARGETS IrrCryEditorInput)
+irrcry_register_feature_plugin(ID Plugin_JobSystem OPTION IRRCRY_PLUGIN_JOB_SYSTEM TYPE Runtime CATEGORY CPU-Threading PHASE Core DEFAULT ON DESCRIPTION "Work-stealing jobs, frame arenas, culling and streaming jobs" TARGETS IrrCryEditorOpenWorld)
+irrcry_register_feature_plugin(ID Plugin_SoftAssetRef OPTION IRRCRY_PLUGIN_SOFT_ASSET_REF TYPE Runtime CATEGORY Asset-Pipeline PHASE Core DEFAULT ON DESCRIPTION "GUID soft references, redirects, project assets and prefab pipeline" TARGETS IrrCryEditorAssetDatabase IrrCryEditorAssetFormat)
+irrcry_register_feature_plugin(ID Plugin_RenderResourceViewer OPTION IRRCRY_PLUGIN_RENDER_RESOURCE_VIEWER TYPE Editor CATEGORY Diagnostics PHASE Editor DEFAULT ON DESCRIPTION "Frame diagnostics, profiler and render-resource diagnostic foundations" TARGETS IrrCryEditorDiagnostics IrrCryEditorProfiler)
+irrcry_register_feature_plugin(ID Plugin_ShaderWarmup OPTION IRRCRY_PLUGIN_SHADER_WARMUP TYPE Runtime CATEGORY Rendering PHASE PostConfig DEFAULT ON DESCRIPTION "Shader tier variants, warmup collections and persistent variant cache" TARGETS IrrCryEditorShaderLang)
+irrcry_register_feature_plugin(ID Plugin_NvidiaGL33ShaderRuntime OPTION IRRCRY_PLUGIN_NVIDIA_GL33_SHADER_RUNTIME TYPE Runtime CATEGORY Rendering PHASE PostConfig DEFAULT ON DESCRIPTION "Single-worker shared-context GLSL 330 compile, deduplicated program registry and optional GL_ARB_get_program_binary cache" TARGETS IrrCryEditorNvidiaGL33)
+irrcry_register_feature_plugin(ID Plugin_ShadowMesh OPTION IRRCRY_PLUGIN_SHADOW_MESH TYPE Runtime CATEGORY Rendering PHASE PostConfig DEFAULT ON DESCRIPTION "Position-only shadow mesh generation from indexed static geometry" TARGETS IrrCryEditorRenderUtilities)
+irrcry_register_feature_plugin(ID Plugin_MultiMeshInstancing OPTION IRRCRY_PLUGIN_MULTI_MESH_INSTANCING TYPE Runtime CATEGORY Rendering PHASE PostConfig DEFAULT ON DESCRIPTION "Thread-safe multi-mesh instance pool with material grouping and diagnostics" TARGETS IrrCryEditorRenderUtilities)
+irrcry_register_feature_plugin(ID Plugin_MaterialDesigner OPTION IRRCRY_PLUGIN_MATERIAL_DESIGNER TYPE Editor CATEGORY Material PHASE Editor DEFAULT ON DESCRIPTION "Material graph and shader compiler authoring pipeline" TARGETS IrrCryEditorMaterial IrrCryEditorShaderLang)
+irrcry_register_feature_plugin(ID Plugin_ShaderInclude OPTION IRRCRY_PLUGIN_SHADER_INCLUDE TYPE Runtime CATEGORY Shader PHASE Core DEFAULT ON DESCRIPTION "Safe recursive shader include preprocessing and dependency tracking" TARGETS IrrCryEditorShaderLang)
+irrcry_register_feature_plugin(ID Plugin_TileMapLayer OPTION IRRCRY_PLUGIN_TILE_MAP_LAYER TYPE Runtime CATEGORY 2D PHASE Core DEFAULT ON DESCRIPTION "TileMap grid runtime and per-cell collision navigation metadata" TARGETS IrrCryEditorScene2D)
+irrcry_register_feature_plugin(ID Plugin_SpriteAtlasV2 OPTION IRRCRY_PLUGIN_SPRITE_ATLAS_V2 TYPE EditorRuntime CATEGORY 2D PHASE PostConfig DEFAULT ON DESCRIPTION "Sprite atlas packing and animated sprite runtime" TARGETS IrrCryEditorScene2D IrrCryEditorSpriteAnimation)
+irrcry_register_feature_plugin(ID Plugin_PCGSplines OPTION IRRCRY_PLUGIN_PCG_SPLINES TYPE Editor CATEGORY World-Authoring PHASE OnDemand DEFAULT OFF DESCRIPTION "Opt-in spline and offline procedural world authoring" TARGETS IrrCryEditorWorldTools)
+irrcry_register_feature_plugin(ID Plugin_AnimationModifiers OPTION IRRCRY_PLUGIN_ANIMATION_MODIFIERS TYPE Runtime CATEGORY Animation PHASE PostEngine DEFAULT OFF DESCRIPTION "Opt-in IK, pose, root-motion and animation modifier utilities" TARGETS IrrCryEditorAnimation)
+irrcry_register_feature_plugin(ID Plugin_NavMeshAutoMerge OPTION IRRCRY_PLUGIN_NAVMESH_AUTO_MERGE TYPE Runtime CATEGORY AI-Navigation PHASE PostEngine DEFAULT OFF DESCRIPTION "Optional adjacent navigation polygon merge adapter" TARGETS IrrCryEditorNavigation)
+irrcry_register_feature_plugin(ID Plugin_AudioRandomizer OPTION IRRCRY_PLUGIN_AUDIO_RANDOMIZER TYPE Runtime CATEGORY Audio PHASE PostConfig DEFAULT ON DESCRIPTION "Open audio backend and deterministic audio trigger randomization" TARGETS IrrCryEditorAudio IrrCryEditorScene2D)
+irrcry_register_feature_plugin(ID Plugin_UIToolkit OPTION IRRCRY_PLUGIN_UI_TOOLKIT TYPE EditorRuntime CATEGORY UI PHASE OnDemand DEFAULT OFF DESCRIPTION "Optional retained-mode runtime UI toolkit" TARGETS IrrCryEditorRuntimeUI)
+irrcry_register_feature_plugin(ID Plugin_Substance OPTION IRRCRY_PLUGIN_SUBSTANCE TYPE Editor CATEGORY Asset-Material PHASE OnDemand DEFAULT OFF SDK_REQUIRED SDK "${SUBSTANCE_SDK_ROOT}" DESCRIPTION "Licensed Substance archive graph and instance editor")
+irrcry_register_feature_plugin(ID Plugin_ScaleformGFx OPTION IRRCRY_PLUGIN_SCALEFORM_GFX TYPE EditorRuntime CATEGORY UI PHASE OnDemand DEFAULT OFF SDK_REQUIRED SDK "${SCALEFORM_GFX_SDK_ROOT}" DESCRIPTION "Licensed Scaleform GFx runtime and editor adapter")
+irrcry_register_feature_plugin(ID Plugin_Wwise OPTION IRRCRY_PLUGIN_WWISE TYPE EditorRuntime CATEGORY Audio PHASE OnDemand DEFAULT OFF SDK_REQUIRED SDK "${WWISE_SDK_ROOT}" DESCRIPTION "Licensed Wwise ACE audio middleware adapter")
+irrcry_register_feature_plugin(ID Plugin_FMOD OPTION IRRCRY_PLUGIN_FMOD TYPE EditorRuntime CATEGORY Audio PHASE OnDemand DEFAULT OFF SDK_REQUIRED SDK "${FMOD_SDK_ROOT}" DESCRIPTION "Licensed FMOD Studio ACE audio middleware adapter")
+irrcry_register_feature_plugin(ID Plugin_ADX2 OPTION IRRCRY_PLUGIN_ADX2 TYPE EditorRuntime CATEGORY Audio PHASE OnDemand DEFAULT OFF SDK_REQUIRED SDK "${ADX2_SDK_ROOT}" DESCRIPTION "Licensed CRI ADX2 ACE audio middleware adapter")
+irrcry_register_feature_plugin(ID Plugin_CryLegacyTools OPTION IRRCRY_PLUGIN_CRY_LEGACY_TOOLS TYPE Editor CATEGORY Legacy PHASE OnDemand DEFAULT OFF DESCRIPTION "Deprecated DataBase View, TPS and legacy authoring compatibility tools")
+irrcry_register_feature_plugin(ID Plugin_ExperimentalHighEnd OPTION IRRCRY_PLUGIN_EXPERIMENTAL_HIGH_END TYPE Runtime CATEGORY High-End-Rendering PHASE OnDemand DEFAULT OFF DESCRIPTION "Opt-in volumetric and high-end-only rendering extensions")
+irrcry_register_feature_plugin(ID Plugin_VirtualGeometry OPTION IRRCRY_PLUGIN_VIRTUAL_GEOMETRY TYPE Runtime CATEGORY Rendering PHASE PostEngine DEFAULT OFF DESCRIPTION "Optional meshlet and virtual geometry baker/runtime" TARGETS IrrCryEditorVirtualGeometry)
+irrcry_register_feature_plugin(ID Plugin_OpenDLSSNrCudaCompat OPTION IRRCRY_PLUGIN_OPENDLSS_NR_CUDA_COMPAT TYPE Runtime CATEGORY Rendering PHASE PostEngine DEFAULT OFF DESCRIPTION "Optional OpenDLSS-NR CUDA SM30 or newer compatibility runtime" TARGETS nr_cuda_sm30)
+
+irrcry_finalize_feature_plugins()
+if(TARGET IrrCryEditorEngine AND IRRCRY_FEATURE_PLUGIN_RUNTIME_TARGETS)
+    target_link_libraries(IrrCryEditorEngine PUBLIC ${IRRCRY_FEATURE_PLUGIN_RUNTIME_TARGETS})
+endif()
+if(TARGET IrrCryEditorEngine AND TARGET nr_cuda_sm30)
+    add_dependencies(IrrCryEditorEngine nr_cuda_sm30)
+endif()
+
 if(IRRCRY_BUILD_EDITOR)
-    add_executable(IrrCryEditor
+    # The editor owns the process entry point in src/editor/main.cpp. It is the
+    # desktop application, not a loadable editor extension; extensions are
+    # separate Qt plugin modules discovered through their .eplugin manifests.
+    # Qt's helper finalizes the application target and supplies platform-specific
+    # entry-point/plugin integration through the linked Qt Core/Widgets targets.
+    qt_add_executable(IrrCryEditor
         src/editor/main.cpp
         src/editor/EditorIconCatalog.h
         src/editor/EditorIconCatalog.cpp
@@ -1037,6 +1248,8 @@ if(IRRCRY_BUILD_EDITOR)
         src/editor/TrackViewDock.cpp
         src/editor/ScriptEditorDock.h
         src/editor/ScriptEditorDock.cpp
+        src/editor/SandboxFeatureCatalogDock.h
+        src/editor/SandboxFeatureCatalogDock.cpp
         src/editor/UnityToolsDock.h
         src/editor/UnityToolsDock.cpp
         src/editor/Rev6ToolsDock.h
@@ -1055,6 +1268,13 @@ if(IRRCRY_BUILD_EDITOR)
     if(TARGET IrrCryEditorWorldTools)
         target_sources(IrrCryEditor PRIVATE src/editor/WorldToolsDock.h src/editor/WorldToolsDock.cpp)
     endif()
+    if(TARGET IrrCryEditorAuthoring)
+        target_sources(IrrCryEditor PRIVATE src/editor/AuthoringSuiteDock.h src/editor/AuthoringSuiteDock.cpp)
+        target_link_libraries(IrrCryEditor PRIVATE IrrCryEditorAuthoring)
+        target_compile_definitions(IrrCryEditor PRIVATE IRCRY_EDITOR_HAS_AUTHORING=1)
+    else()
+        target_compile_definitions(IrrCryEditor PRIVATE IRCRY_EDITOR_HAS_AUTHORING=0)
+    endif()
     if(TARGET IrrCryEditorDiagnostics)
         target_sources(IrrCryEditor PRIVATE src/editor/DiagnosticsDock.h src/editor/DiagnosticsDock.cpp)
     endif()
@@ -1062,6 +1282,9 @@ if(IRRCRY_BUILD_EDITOR)
         target_sources(IrrCryEditor PRIVATE
             src/editor/PrefabEditorDock.h src/editor/PrefabEditorDock.cpp
             src/editor/IrrlichtPrefabSceneAdapter.h src/editor/IrrlichtPrefabSceneAdapter.cpp)
+    endif()
+    if(IRRCRY_FEATURE_PLUGIN_EDITOR_TARGETS)
+        target_link_libraries(IrrCryEditor PRIVATE ${IRRCRY_FEATURE_PLUGIN_EDITOR_TARGETS})
     endif()
     target_include_directories(IrrCryEditor PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     # The editor UI intentionally never links the optional OpenDLSS-NR CUDA SM30 port.
@@ -1089,8 +1312,17 @@ if(IRRCRY_BUILD_EDITOR)
             endif()
         endif()
     endforeach()
+    if(TARGET IrrCryEditorNvidiaGL33)
+        target_link_libraries(IrrCryEditor PRIVATE IrrCryEditorNvidiaGL33)
+        target_compile_definitions(IrrCryEditor PRIVATE IRRCRY_HAVE_NVIDIA_GL33_SHADER_RUNTIME=1)
+    else()
+        target_compile_definitions(IrrCryEditor PRIVATE IRRCRY_HAVE_NVIDIA_GL33_SHADER_RUNTIME=0)
+    endif()
     target_link_libraries(IrrCryEditor PRIVATE
         IrrCryEditorCore
+        IrrCryEditorBuildPipeline
+        IrrCryEditorPlugins
+        IrrCryEditorAssetDatabase
         IrrCryEditorGraph
         IrrCryEditorEngine
         IrrCryEditorGraphEditor
@@ -1115,6 +1347,10 @@ if(IRRCRY_BUILD_EDITOR)
             WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
         )
         target_link_libraries(IrrCryEditor PRIVATE user32 winmm)
+    endif()
+    if(WIN32)
+        # Build a GUI-subsystem executable on Windows (no console window).
+        set_target_properties(IrrCryEditor PROPERTIES WIN32_EXECUTABLE ON)
     endif()
     irrcry_configure_target(IrrCryEditor)
     set_target_properties(IrrCryEditor PROPERTIES OUTPUT_NAME "IrrCry Editor")
@@ -1155,7 +1391,176 @@ endif()
 # -----------------------------------------------------------------------------
 if(IRRCRY_BUILD_TESTS)
     enable_testing()
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME IrrCryEditorToolActionCatalogTests
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/ToolActionCatalogTests.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(IrrCryEditorToolActionCatalogTests PROPERTIES
+            TIMEOUT 15 LABELS "editor;catalog;static")
+        add_test(NAME IrrCryEditorSandboxFeatureCoverageTests
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/SandboxFeatureCoverageTests.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(IrrCryEditorSandboxFeatureCoverageTests PROPERTIES
+            TIMEOUT 15 LABELS "editor;feature-coverage;static")
+        add_test(NAME IrrCryEditorEnvironmentDockIntegrationTests
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/EnvironmentDockIntegrationTests.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(IrrCryEditorEnvironmentDockIntegrationTests PROPERTIES
+            TIMEOUT 15 LABELS "editor;environment;static")
+        add_test(NAME IrrCryEditorWorkspaceLayoutIntegrationTests
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/WorkspaceLayoutIntegrationTests.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(IrrCryEditorWorkspaceLayoutIntegrationTests PROPERTIES
+            TIMEOUT 15 LABELS "editor;workspace;static")
+        add_test(NAME IrrCryEditorShellCustomizationIntegrationTests
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/ShellCustomizationIntegrationTests.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(IrrCryEditorShellCustomizationIntegrationTests PROPERTIES
+            TIMEOUT 15 LABELS "editor;shell;static")
+        add_test(NAME IrrCryEditorUndoSubtreeTransactionTests
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/UndoSubtreeTransactionTests.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(IrrCryEditorUndoSubtreeTransactionTests PROPERTIES
+            TIMEOUT 15 LABELS "editor;undo;transaction;static")
+        add_test(NAME IrrCryEditorSelectionVisibilityIntegrationTests
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/SelectionVisibilityIntegrationTests.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(IrrCryEditorSelectionVisibilityIntegrationTests PROPERTIES
+            TIMEOUT 15 LABELS "editor;selection;visibility;static")
+        add_test(NAME IrrCryEditorHoldFetchIntegrationTests
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/HoldFetchIntegrationTests.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(IrrCryEditorHoldFetchIntegrationTests PROPERTIES
+            TIMEOUT 15 LABELS "editor;hold-fetch;static")
+        add_test(NAME IrrCryEditorClipboardDuplicateIntegrationTests
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/ClipboardDuplicateIntegrationTests.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(IrrCryEditorClipboardDuplicateIntegrationTests PROPERTIES
+            TIMEOUT 15 LABELS "editor;clipboard;duplicate;static")
+        add_test(NAME IrrCryEditorGroupHierarchyIntegrationTests
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/GroupHierarchyIntegrationTests.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(IrrCryEditorGroupHierarchyIntegrationTests PROPERTIES
+            TIMEOUT 15 LABELS "editor;group;hierarchy;static")
+        add_test(NAME IrrCryEditorFeaturePluginCatalogTests
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/plugins/FeaturePluginCatalogTests.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}"
+                "${CMAKE_BINARY_DIR}")
+        set_tests_properties(IrrCryEditorFeaturePluginCatalogTests PROPERTIES
+            TIMEOUT 15 LABELS "plugins;build-system;static")
+        add_test(NAME IrrCryEditorELevelDefaultFormatTests
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/ELevelDefaultFormatTests.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(IrrCryEditorELevelDefaultFormatTests PROPERTIES
+            TIMEOUT 15 LABELS "editor;level-format;static")
+        add_test(NAME IrrCryEditorIconUiFeatureInventoryTests
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/EditorIconUiFeatureInventoryTests.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(IrrCryEditorIconUiFeatureInventoryTests PROPERTIES
+            TIMEOUT 30 LABELS "editor;ui;icons;feature-inventory;static")
+        add_test(NAME IrrCryEditorEngineSpecificationTraceabilityTests
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/EngineSpecificationTraceabilityTests.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(IrrCryEditorEngineSpecificationTraceabilityTests PROPERTIES
+            TIMEOUT 15 LABELS "audit;specification;traceability;static")
+        add_test(NAME IrrCryEditorAdvancedAuthoringTraceabilityTests
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/AdvancedAuthoringTraceabilityTests.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(IrrCryEditorAdvancedAuthoringTraceabilityTests PROPERTIES
+            TIMEOUT 15 LABELS "authoring;editor;runtime;traceability;static")
+        add_test(NAME IrrCryEditorApplicationTargetTests
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/EditorApplicationTargetTests.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(IrrCryEditorApplicationTargetTests PROPERTIES
+            TIMEOUT 15 LABELS "editor;cmake;application-target;static")
+    endif()
 endif()
+if(IRRCRY_BUILD_TESTS AND TARGET IrrCryEditorAssetDatabase)
+    add_executable(IrrCryEditorAssetDatabaseTests tests/assets/AssetDatabaseTests.cpp)
+    target_link_libraries(IrrCryEditorAssetDatabaseTests PRIVATE IrrCryEditorAssetDatabase)
+    irrcry_configure_target(IrrCryEditorAssetDatabaseTests)
+    if(MSVC)
+        target_compile_options(IrrCryEditorAssetDatabaseTests PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(IrrCryEditorAssetDatabaseTests PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME IrrCryEditorAssetDatabaseTests COMMAND IrrCryEditorAssetDatabaseTests)
+    add_executable(IrrCryEditorAssetRedirectTests tests/assets/AssetRedirectTests.cpp)
+    target_link_libraries(IrrCryEditorAssetRedirectTests PRIVATE IrrCryEditorAssetDatabase)
+    irrcry_configure_target(IrrCryEditorAssetRedirectTests)
+    if(MSVC)
+        target_compile_options(IrrCryEditorAssetRedirectTests PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(IrrCryEditorAssetRedirectTests PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME IrrCryEditorAssetRedirectTests COMMAND IrrCryEditorAssetRedirectTests)
+endif()
+
+if(IRRCRY_BUILD_TESTS AND TARGET IrrCryEditorShaderLang)
+    add_executable(IrrCryEditorShaderIncludeTests tests/shader/ShaderIncludeTests.cpp)
+    target_link_libraries(IrrCryEditorShaderIncludeTests PRIVATE IrrCryEditorShaderLang)
+    irrcry_configure_target(IrrCryEditorShaderIncludeTests)
+    if(MSVC)
+        target_compile_options(IrrCryEditorShaderIncludeTests PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(IrrCryEditorShaderIncludeTests PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME IrrCryEditorShaderIncludeTests COMMAND IrrCryEditorShaderIncludeTests)
+    if(TARGET IrrCryEditorNvidiaGL33 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/shader/NvidiaShaderRuntimeTests.cpp")
+        add_executable(IrrCryEditorNvidiaShaderRuntimeTests tests/shader/NvidiaShaderRuntimeTests.cpp)
+        target_link_libraries(IrrCryEditorNvidiaShaderRuntimeTests PRIVATE IrrCryEditorNvidiaGL33)
+        irrcry_configure_target(IrrCryEditorNvidiaShaderRuntimeTests)
+        if(MSVC)
+            target_compile_options(IrrCryEditorNvidiaShaderRuntimeTests PRIVATE /UNDEBUG)
+        else()
+            target_compile_options(IrrCryEditorNvidiaShaderRuntimeTests PRIVATE -UNDEBUG)
+        endif()
+        add_test(NAME IrrCryEditorNvidiaShaderRuntimeTests COMMAND IrrCryEditorNvidiaShaderRuntimeTests)
+        set_tests_properties(IrrCryEditorNvidiaShaderRuntimeTests PROPERTIES TIMEOUT 20)
+    endif()
+endif()
+
+if(IRRCRY_BUILD_TESTS AND TARGET IrrCryEditorPlugins)
+    add_library(IrrCryEditorTestGamePlugin MODULE tests/plugins/TestGamePlugin.cpp)
+    target_include_directories(IrrCryEditorTestGamePlugin PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(IrrCryEditorTestGamePlugin PRIVATE IrrCryEditorBuildPipeline)
+    target_compile_features(IrrCryEditorTestGamePlugin PRIVATE cxx_std_20)
+    target_compile_definitions(IrrCryEditorTestGamePlugin PRIVATE
+        IRRCRY_GAME_PLUGIN_BUILD=1 "IRRCRY_PLUGIN_ABI_HASH=\"${IRRCRY_PLUGIN_ABI_HASH}\"")
+    if(WIN32)
+        set_target_properties(IrrCryEditorTestGamePlugin PROPERTIES PREFIX "")
+    endif()
+    irrcry_configure_target(IrrCryEditorTestGamePlugin)
+
+    add_executable(IrrCryEditorDynamicGamePluginLoaderTests tests/plugins/DynamicGamePluginLoaderTests.cpp)
+    target_link_libraries(IrrCryEditorDynamicGamePluginLoaderTests PRIVATE IrrCryEditorPlugins)
+    target_compile_definitions(IrrCryEditorDynamicGamePluginLoaderTests PRIVATE
+        "IRRCRY_PLUGIN_ABI_HASH=\"${IRRCRY_PLUGIN_ABI_HASH}\"")
+    irrcry_configure_target(IrrCryEditorDynamicGamePluginLoaderTests)
+    add_dependencies(IrrCryEditorDynamicGamePluginLoaderTests IrrCryEditorTestGamePlugin)
+    add_test(NAME IrrCryEditorDynamicGamePluginLoaderTests
+        COMMAND IrrCryEditorDynamicGamePluginLoaderTests
+            "$<TARGET_FILE:IrrCryEditorTestGamePlugin>" "${IRRCRY_PLUGIN_ABI_HASH}")
+    set_tests_properties(IrrCryEditorDynamicGamePluginLoaderTests PROPERTIES TIMEOUT 30)
+endif()
+
 if(IRRCRY_BUILD_TESTS)
     add_executable(IrrCryEditorMiniXmlParserRegressionTests tests/MiniXmlParserRegression.cpp)
     target_include_directories(IrrCryEditorMiniXmlParserRegressionTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -1205,6 +1610,7 @@ if(IRRCRY_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/PhysicsTests
         target_link_libraries(IrrCryEditorRuntimeTests PRIVATE
             IrrCryEditorInput IrrCryEditorAssets IrrCryEditorAnimation IrrCryEditorNavigation IrrCryEditorVFX
             IrrCryEditorSaveLoad IrrCryEditorLocalization IrrCryEditorRuntimeUI IrrCryEditorConsole IrrCryEditorProfiler
+            IrrCryEditorAssetDatabase
         )
         irrcry_configure_target(IrrCryEditorRuntimeTests)
         if(MSVC)
@@ -1289,7 +1695,29 @@ if(IRRCRY_BUILD_TESTS AND IRRCRY_ENABLE_EVENTS AND EXISTS "${CMAKE_CURRENT_SOURC
     add_test(NAME IrrCryEditorEventTests COMMAND IrrCryEditorEventTests)
 endif()
 
+if(IRRCRY_BUILD_TESTS AND TARGET IrrCryEditorRenderUtilities)
+    add_executable(IrrCryEditorRenderFeaturePluginTests tests/render/RenderFeaturePluginTests.cpp)
+    target_link_libraries(IrrCryEditorRenderFeaturePluginTests PRIVATE IrrCryEditorRenderUtilities)
+    irrcry_configure_target(IrrCryEditorRenderFeaturePluginTests)
+    if(MSVC)
+        target_compile_options(IrrCryEditorRenderFeaturePluginTests PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(IrrCryEditorRenderFeaturePluginTests PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME IrrCryEditorRenderFeaturePluginTests COMMAND IrrCryEditorRenderFeaturePluginTests)
+endif()
+
 if(IRRCRY_BUILD_TESTS AND TARGET IrrCryEditorEvents)
+    add_executable(IrrCryEditorLevelEventConditionTests tests/events/LevelEventConditionTests.cpp)
+    target_link_libraries(IrrCryEditorLevelEventConditionTests PRIVATE IrrCryEditorEvents)
+    irrcry_configure_target(IrrCryEditorLevelEventConditionTests)
+    if(MSVC)
+        target_compile_options(IrrCryEditorLevelEventConditionTests PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(IrrCryEditorLevelEventConditionTests PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME IrrCryEditorLevelEventConditionTests COMMAND IrrCryEditorLevelEventConditionTests)
+
     add_executable(IrrCryEditorLevelEventRuntimeTests tests/LevelEventRuntimeRegression.cpp)
     target_link_libraries(IrrCryEditorLevelEventRuntimeTests PRIVATE IrrCryEditorEvents)
     irrcry_configure_target(IrrCryEditorLevelEventRuntimeTests)
@@ -1336,6 +1764,9 @@ if(IRRCRY_BUILD_TESTS AND TARGET IrrCryEditorScripting AND TARGET IrrCryEditorLe
         target_compile_definitions(IrrCryEditorRev11Tests PRIVATE
             IRRCRY_REV11_MODULE_A="$<TARGET_FILE:IrrCryRev11GameScriptsA>"
             IRRCRY_REV11_MODULE_B="$<TARGET_FILE:IrrCryRev11GameScriptsB>")
+        # Building this test target directly (e.g. in sanitizer CI) must also
+        # build the dynamic modules that the test loads at runtime.
+        add_dependencies(IrrCryEditorRev11Tests IrrCryRev11GameScriptsA IrrCryRev11GameScriptsB)
         # The test host exports its symbols so the dlopen'ed GameScripts modules
         # resolve the engine types they were compiled against (plugin host pattern).
         set_target_properties(IrrCryEditorRev11Tests PROPERTIES ENABLE_EXPORTS ON)
@@ -1422,6 +1853,18 @@ add_executable(IrrCryEditorDiagnosticsRev12Tests tests/diagnostics/DiagnosticsRe
 target_link_libraries(IrrCryEditorDiagnosticsRev12Tests PRIVATE IrrCryEditorCore IrrCryEditorUpscalingCore)
 irrcry_configure_target(IrrCryEditorDiagnosticsRev12Tests)
 add_test(NAME IrrCryEditorDiagnosticsRev12Tests COMMAND IrrCryEditorDiagnosticsRev12Tests)
+
+if(IRRCRY_BUILD_TESTS AND TARGET IrrCryEditorTimeline)
+    add_executable(IrrCryEditorEnvironmentPresetTests tests/EnvironmentPresetTests.cpp)
+    target_link_libraries(IrrCryEditorEnvironmentPresetTests PRIVATE IrrCryEditorTimeline)
+    irrcry_configure_target(IrrCryEditorEnvironmentPresetTests)
+    if(MSVC)
+        target_compile_options(IrrCryEditorEnvironmentPresetTests PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(IrrCryEditorEnvironmentPresetTests PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME IrrCryEditorEnvironmentPresetTests COMMAND IrrCryEditorEnvironmentPresetTests)
+endif()
 set_tests_properties(IrrCryEditorDiagnosticsRev12Tests PROPERTIES TIMEOUT 60)
 if(IRRCRY_BUILD_TESTS AND IRRCRY_ENABLE_DIAGNOSTICS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/diagnostics/DiagnosticsTests.cpp")
     add_executable(IrrCryEditorDiagnosticsTests tests/diagnostics/DiagnosticsTests.cpp)
@@ -1470,6 +1913,43 @@ if(IRRCRY_BUILD_TESTS AND TARGET IrrCryEditorCore)
     add_test(NAME IrrCryEditorPluginLifecycleRegressionTests COMMAND IrrCryEditorPluginLifecycleRegressionTests)
     set_tests_properties(IrrCryEditorPluginLifecycleRegressionTests PROPERTIES TIMEOUT 30 LABELS "plugin;lifecycle")
 endif()
+
+if(IRRCRY_BUILD_TESTS)
+    add_executable(IrrCryEditorBuildPipelineTests tests/build/BuildPipelineTests.cpp)
+    target_link_libraries(IrrCryEditorBuildPipelineTests PRIVATE IrrCryEditorBuildPipeline)
+    irrcry_configure_target(IrrCryEditorBuildPipelineTests)
+    if(MSVC)
+        target_compile_options(IrrCryEditorBuildPipelineTests PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(IrrCryEditorBuildPipelineTests PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME IrrCryEditorBuildPipelineTests COMMAND IrrCryEditorBuildPipelineTests)
+    set_tests_properties(IrrCryEditorBuildPipelineTests PROPERTIES TIMEOUT 30 LABELS "build;pipeline;cache")
+
+    add_executable(IrrCryEditorPluginRuntimeTests tests/plugins/PluginRuntimeTests.cpp)
+    target_link_libraries(IrrCryEditorPluginRuntimeTests PRIVATE IrrCryEditorPlugins)
+    irrcry_configure_target(IrrCryEditorPluginRuntimeTests)
+    if(MSVC)
+        target_compile_options(IrrCryEditorPluginRuntimeTests PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(IrrCryEditorPluginRuntimeTests PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME IrrCryEditorPluginRuntimeTests COMMAND IrrCryEditorPluginRuntimeTests)
+    set_tests_properties(IrrCryEditorPluginRuntimeTests PROPERTIES TIMEOUT 30 LABELS "plugin;manifest;runtime;hot-reload")
+endif()
+if(IRRCRY_BUILD_TESTS AND TARGET IrrCryEditorAuthoring)
+    add_executable(IrrCryEditorAuthoringSuiteTests tests/authoring/AuthoringSuiteTests.cpp)
+    target_link_libraries(IrrCryEditorAuthoringSuiteTests PRIVATE IrrCryEditorAuthoring)
+    irrcry_configure_target(IrrCryEditorAuthoringSuiteTests)
+    if(MSVC)
+        target_compile_options(IrrCryEditorAuthoringSuiteTests PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(IrrCryEditorAuthoringSuiteTests PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME IrrCryEditorAuthoringSuiteTests COMMAND IrrCryEditorAuthoringSuiteTests)
+    set_tests_properties(IrrCryEditorAuthoringSuiteTests PROPERTIES TIMEOUT 60 LABELS "authoring;designer;terrain;vegetation;material;particles;ai;animation;ace")
+endif()
+
 if(IRRCRY_BUILD_TESTS AND TARGET IrrCryEditorMaterial)
     add_executable(IrrCryEditorMaterialNodeRegressionTests tests/MaterialNodeRegression.cpp)
     target_link_libraries(IrrCryEditorMaterialNodeRegressionTests PRIVATE IrrCryEditorMaterial)
@@ -1582,6 +2062,15 @@ endif()
 # 8. Developer command-line tools
 # -----------------------------------------------------------------------------
 if(IRRCRY_BUILD_DEV_TOOLS)
+    if(IRRCRY_ENABLE_PROJECT_FORMAT AND TARGET IrrCryEditorProject AND IRRCRY_ENABLE_ASSETS)
+        add_executable(IrrCryEditorProjectCheck tools/project_check/main.cpp)
+        set_target_properties(IrrCryEditorProjectCheck PROPERTIES OUTPUT_NAME "irrcry-project-check")
+        target_link_libraries(IrrCryEditorProjectCheck PRIVATE IrrCryEditorProject IrrCryEditorAssets IrrCryEditorAssetDatabase IrrCryEditorAssetFormat)
+        target_include_directories(IrrCryEditorProjectCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        irrcry_configure_target(IrrCryEditorProjectCheck)
+        install(TARGETS IrrCryEditorProjectCheck RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Development)
+    endif()
+
     add_executable(IrrCryEditorGraphCompilerTool tools/graph_compiler/main.cpp)
     set_target_properties(IrrCryEditorGraphCompilerTool PROPERTIES OUTPUT_NAME "irrcry-graph-compiler")
     target_link_libraries(IrrCryEditorGraphCompilerTool PRIVATE IrrCryEditorGraph)
@@ -1650,6 +2139,21 @@ if(IRRCRY_BUILD_DEV_TOOLS)
     endif()
 endif()
 
+if(IRRCRY_BUILD_TESTS AND Python3_Interpreter_FOUND AND TARGET IrrCryEditorProjectCheck)
+    add_test(NAME IrrCryEditorProjectCheckSmoke
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/project_check_smoke.py"
+                "$<TARGET_FILE:IrrCryEditorProjectCheck>")
+    set_tests_properties(IrrCryEditorProjectCheckSmoke PROPERTIES TIMEOUT 20 LABELS "project;validation;tool")
+endif()
+
+if(IRRCRY_BUILD_TESTS AND Python3_Interpreter_FOUND AND TARGET IrrCryEditorMaterialCompiler AND TARGET IrrCryEditorNvidiaGL33)
+    add_test(NAME IrrCryEditorNvidiaShaderEditorIntegrationTests
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/shader/NvidiaShaderEditorIntegrationTests.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}" "$<TARGET_FILE:IrrCryEditorMaterialCompiler>")
+    set_tests_properties(IrrCryEditorNvidiaShaderEditorIntegrationTests PROPERTIES
+        TIMEOUT 30 LABELS "editor;shader;nvidia;integration;static")
+endif()
+
 # Full toolchain smoke test. All arguments are passed as distinct process
 # arguments and every tool must preserve UTF-8 paths containing spaces and
 # shell metacharacters. This complements the editor's standalone game export
@@ -1700,13 +2204,24 @@ endif()
 # -----------------------------------------------------------------------------
 if(IRRCRY_ENABLE_GAME_EXPORTER)
     add_executable(IrrCryEditorGameRuntime tools/game_runtime/main.cpp)
-    target_link_libraries(IrrCryEditorGameRuntime PRIVATE IrrCryEditorAssetFormat)
+    target_link_libraries(IrrCryEditorGameRuntime PRIVATE IrrCryEditorAssetFormat IrrCryEditorPlugins)
     target_include_directories(IrrCryEditorGameRuntime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     irrcry_configure_target(IrrCryEditorGameRuntime)
     add_executable(IrrCryEditorGameExporter tools/game_exporter/main.cpp)
     set_target_properties(IrrCryEditorGameExporter PROPERTIES OUTPUT_NAME "irrcry-game-exporter")
     target_include_directories(IrrCryEditorGameExporter PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_link_libraries(IrrCryEditorGameExporter PRIVATE IrrCryEditorAssetFormat IrrCryEditorGraph)
+    target_link_libraries(IrrCryEditorGameExporter PRIVATE
+        IrrCryEditorAssetFormat IrrCryEditorGraph IrrCryEditorBuildPipeline IrrCryEditorPlugins
+        IrrCryEditorAssetDatabase)
+    if(IRRCRY_FEATURE_PLUGIN_RUNTIME_TARGETS)
+        target_link_libraries(IrrCryEditorGameExporter PRIVATE ${IRRCRY_FEATURE_PLUGIN_RUNTIME_TARGETS})
+    endif()
+    # The CUDA SM30 runtime is a shared library and produces an import library
+    # on Windows. Keep an explicit build edge so the exporter cannot reach its
+    # link step before nr_cuda_sm30.lib has been generated.
+    if(TARGET nr_cuda_sm30)
+        add_dependencies(IrrCryEditorGameExporter nr_cuda_sm30)
+    endif()
     if(TARGET IrrCryEditorPrefab)
         target_link_libraries(IrrCryEditorGameExporter PRIVATE IrrCryEditorPrefab)
         target_compile_definitions(IrrCryEditorGameExporter PRIVATE IRRCRY_EXPORT_PREFABS=1)
@@ -1721,6 +2236,12 @@ if(IRRCRY_ENABLE_GAME_EXPORTER)
     endif()
     if(TARGET IrrCryEditorProject)
         target_link_libraries(IrrCryEditorGameExporter PRIVATE IrrCryEditorProject)
+    endif()
+    if(TARGET IrrCryEditorScripting)
+        target_link_libraries(IrrCryEditorGameExporter PRIVATE IrrCryEditorScripting)
+        target_compile_definitions(IrrCryEditorGameExporter PRIVATE IRRCRY_EXPORT_ECLASS_CODEGEN=1)
+    else()
+        target_compile_definitions(IrrCryEditorGameExporter PRIVATE IRRCRY_EXPORT_ECLASS_CODEGEN=0)
     endif()
     if(TARGET IrrCryEditorShaderLang)
         target_link_libraries(IrrCryEditorGameExporter PRIVATE IrrCryEditorShaderLang)
@@ -1738,6 +2259,45 @@ if(IRRCRY_ENABLE_GAME_EXPORTER)
     target_compile_definitions(IrrCryEditorGameExporter PRIVATE IRRCRY_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_dependencies(IrrCryEditorGameExporter IrrCryEditorGameRuntime)
     irrcry_configure_target(IrrCryEditorGameExporter)
+    if(IRRCRY_BUILD_TESTS AND TARGET IrrCryEditorTestGamePlugin)
+        add_executable(IrrCryEditorGameRuntimePluginTests tests/plugins/GameRuntimePluginIntegrationTests.cpp)
+        target_link_libraries(IrrCryEditorGameRuntimePluginTests PRIVATE IrrCryEditorAssetFormat)
+        irrcry_configure_target(IrrCryEditorGameRuntimePluginTests)
+        if(MSVC)
+            target_compile_options(IrrCryEditorGameRuntimePluginTests PRIVATE /UNDEBUG)
+        else()
+            target_compile_options(IrrCryEditorGameRuntimePluginTests PRIVATE -UNDEBUG)
+        endif()
+        add_dependencies(IrrCryEditorGameRuntimePluginTests IrrCryEditorTestGamePlugin IrrCryEditorGameRuntime)
+        add_test(NAME IrrCryEditorGameRuntimePluginTests
+            COMMAND IrrCryEditorGameRuntimePluginTests
+                "$<TARGET_FILE:IrrCryEditorGameRuntime>"
+                "$<TARGET_FILE:IrrCryEditorTestGamePlugin>"
+                "${IRRCRY_PLUGIN_ABI_HASH}")
+        set_tests_properties(IrrCryEditorGameRuntimePluginTests PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
+        if(TARGET IrrCryEditorProject)
+            add_executable(IrrCryEditorGameExportPipelineIntegrationTests
+                tests/plugins/GameExportPipelineIntegrationTests.cpp)
+            target_link_libraries(IrrCryEditorGameExportPipelineIntegrationTests PRIVATE
+                IrrCryEditorProject IrrCryEditorAssetFormat IrrCryEditorCore)
+            irrcry_configure_target(IrrCryEditorGameExportPipelineIntegrationTests)
+            if(MSVC)
+                target_compile_options(IrrCryEditorGameExportPipelineIntegrationTests PRIVATE /UNDEBUG)
+            else()
+                target_compile_options(IrrCryEditorGameExportPipelineIntegrationTests PRIVATE -UNDEBUG)
+            endif()
+            add_dependencies(IrrCryEditorGameExportPipelineIntegrationTests
+                IrrCryEditorGameExporter IrrCryEditorGameRuntime IrrCryEditorTestGamePlugin)
+            add_test(NAME IrrCryEditorGameExportPipelineIntegrationTests
+                COMMAND IrrCryEditorGameExportPipelineIntegrationTests
+                    "$<TARGET_FILE:IrrCryEditorGameExporter>"
+                    "$<TARGET_FILE:IrrCryEditorGameRuntime>"
+                    "$<TARGET_FILE:IrrCryEditorTestGamePlugin>"
+                    "${IRRCRY_PLUGIN_ABI_HASH}")
+            set_tests_properties(IrrCryEditorGameExportPipelineIntegrationTests
+                PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+        endif()
+    endif()
     install(TARGETS IrrCryEditorGameExporter RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Development)
     install(TARGETS IrrCryEditorGameRuntime RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Runtime)
     install(FILES
@@ -1787,7 +2347,7 @@ endif()
 if(TARGET IrrCryEditor)
     foreach(_editor_tool IrrCryEditorAssetPipeline IrrCryEditorGraphCompilerTool IrrCryEditorMaterialCompiler
                          IrrCryEditorHlodBaker IrrCryEditorPakBuilder IrrCryEditorGameExporter IrrCryEditorGameRuntime
-                         IrrCryEditorLevelCooker IrrCryEditorAssetCheck IrrCryEditorVGBaker)
+                         IrrCryEditorLevelCooker IrrCryEditorAssetCheck IrrCryEditorProjectCheck IrrCryEditorVGBaker)
         if(TARGET ${_editor_tool})
             add_dependencies(IrrCryEditor ${_editor_tool})
             add_custom_command(TARGET IrrCryEditor POST_BUILD
@@ -1842,7 +2402,8 @@ endif()
 # 11. Component-based installation and CPack
 # -----------------------------------------------------------------------------
 set(IRRCRY_RUNTIME_TARGETS
-    IrrCryEditorCore IrrCryEditorPhysicsCore IrrCryEditorGraph IrrCryEditorAssetFormat IrrCryEditorProfiler
+    IrrCryEditorCore IrrCryEditorBuildPipeline IrrCryEditorPlugins
+    IrrCryEditorPhysicsCore IrrCryEditorGraph IrrCryEditorAssetFormat IrrCryEditorProfiler
     ${IRRCRY_RUNTIME_MODULE_TARGETS}
     IrrCryEditorAudio
 )
@@ -1867,6 +2428,9 @@ endforeach()
 if(TARGET IrrCryEditorShaderLang)
     list(APPEND IRRCRY_RUNTIME_TARGETS IrrCryEditorShaderLang)
 endif()
+if(TARGET IrrCryEditorNvidiaGL33)
+    list(APPEND IRRCRY_RUNTIME_TARGETS IrrCryEditorNvidiaGL33)
+endif()
 if(TARGET IrrCryEditorProject)
     list(APPEND IRRCRY_RUNTIME_TARGETS IrrCryEditorProject)
 endif()
@@ -1888,6 +2452,9 @@ endif()
 if(IRRCRY_BUILD_ENGINE)
     list(APPEND IRRCRY_RUNTIME_TARGETS IrrCryEditorEngine)
 endif()
+if(TARGET IrrCryEditorRenderUtilities)
+    list(APPEND IRRCRY_RUNTIME_TARGETS IrrCryEditorRenderUtilities)
+endif()
 
 # CMake target identifiers cannot contain whitespace. Keep the stable, linkable
 # IrrCryEditor* identifiers while branding all produced engine libraries as
@@ -1903,13 +2470,20 @@ foreach(_irrcry_target IN LISTS _irrcry_all_targets)
     endif()
 endforeach()
 
+if(IRRCRY_FEATURE_PLUGIN_RUNTIME_TARGETS)
+    install(TARGETS ${IRRCRY_FEATURE_PLUGIN_RUNTIME_TARGETS} EXPORT IrrCryEditorTargets)
+endif()
 install(TARGETS ${IRRCRY_RUNTIME_TARGETS}
     EXPORT IrrCryEditorTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT Runtime
     LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT Runtime
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Runtime
 )
-install(DIRECTORY src/core src/graph src/runtime src/events src/assets_format src/shader_lang src/project src/material src/jobs src/streaming src/graphics src/prefab src/world_tools src/diagnostics src/animation src/scene2d
+install(FILES "${CMAKE_BINARY_DIR}/irrcry_plugin_abi_hash.txt"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/irrcry" COMPONENT Development)
+install(FILES "${CMAKE_BINARY_DIR}/plugins/feature_plugins.json"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/irrcry/plugins" COMPONENT Development)
+install(DIRECTORY src/core src/build src/plugins src/graph src/runtime src/events src/assets_format src/shader_lang src/project src/material src/jobs src/streaming src/graphics src/prefab src/world_tools src/diagnostics src/animation src/scene2d
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/IrrCry Editor"
     COMPONENT Development
     FILES_MATCHING PATTERN "*.h"
@@ -1965,20 +2539,28 @@ if(TARGET IrrCryEditorVGBaker)
 endif()
 if(IRRCRY_BUILD_EDITOR)
     install(TARGETS IrrCryEditor
-        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Development
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Runtime
     )
     install(DIRECTORY assets/
         DESTINATION "${CMAKE_INSTALL_DATADIR}/IrrCry Editor/editor-assets"
         COMPONENT Development
     )
 endif()
-install(FILES
-    README.md docs/BUILDING.md docs/BUILD_AUDIT.md docs/PERFORMANCE.md
-    docs/BUILD_PIPELINE_PLAN_REV4.txt docs/BUILD_PIPELINE_PLAN_REV7.txt
-    docs/REV7_OPEN_WORLD.md docs/REV7_VERIFICATION.md docs/REV8_IMPLEMENTATION.md
-    docs/VISUAL_STUDIO_CROSS_PLATFORM.md docs/BUILD_PIPELINE_PLAN_REV8.txt
-    docs/BUILD_PIPELINE_PLAN_REV9.txt docs/REV9_IMPLEMENTATION.md docs/REV9_QEM_VISIBILITY_BUFFER.md
+install(FILES README.md
     DESTINATION "${CMAKE_INSTALL_DOCDIR}" COMPONENT Development
+)
+install(FILES ENGINE_SPECIFICATION.txt SPECIFICATION_CHANGELOG.txt
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}" COMPONENT Development
+)
+install(DIRECTORY doc/
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}"
+    COMPONENT Development
+    OPTIONAL
+)
+install(DIRECTORY docs/
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}/html"
+    COMPONENT Development
+    OPTIONAL
 )
 
 set(CPACK_PACKAGE_NAME "IrrCry Editor")

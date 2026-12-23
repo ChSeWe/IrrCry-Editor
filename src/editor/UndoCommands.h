@@ -134,6 +134,44 @@ private:
     ProjectDeltaCallback m_onDelta;
 };
 
+class SetEntityGroupCommand final : public QUndoCommand {
+public:
+    SetEntityGroupCommand(engine::IrrlichtSceneService* service, core::EntityId entityId,
+                          std::string oldGroup, std::string newGroup,
+                          EntityMutatedCallback onMutated, ProjectDeltaCallback onDelta = nullptr,
+                          QUndoCommand* parent = nullptr);
+    void undo() override;
+    void redo() override;
+private:
+    bool apply(const std::string& value, const std::string& rollbackValue);
+    engine::IrrlichtSceneService* m_service{};
+    core::EntityId m_entityId;
+    std::string m_oldGroup;
+    std::string m_newGroup;
+    EntityMutatedCallback m_onMutated;
+    ProjectDeltaCallback m_onDelta;
+};
+
+class SetEntityParentCommand final : public QUndoCommand {
+public:
+    SetEntityParentCommand(engine::IrrlichtSceneService* service, core::EntityId entityId,
+                           core::EntityId oldParent, core::EntityId newParent,
+                           SceneStructureCallback onStructureChanged,
+                           EntityMutatedCallback onMutated, ProjectDeltaCallback onDelta = nullptr,
+                           QUndoCommand* parent = nullptr);
+    void undo() override;
+    void redo() override;
+private:
+    bool apply(core::EntityId value, core::EntityId rollbackValue);
+    engine::IrrlichtSceneService* m_service{};
+    core::EntityId m_entityId;
+    core::EntityId m_oldParent;
+    core::EntityId m_newParent;
+    SceneStructureCallback m_onStructureChanged;
+    EntityMutatedCallback m_onMutated;
+    ProjectDeltaCallback m_onDelta;
+};
+
 class SetEntityVisibleCommand final : public QUndoCommand {
 public:
     SetEntityVisibleCommand(
@@ -197,6 +235,20 @@ public:
         ProjectDeltaCallback onDelta = nullptr,
         QUndoCommand* parent = nullptr
     );
+    /** Asset-backed entity creation used by drag-and-drop; keeps the asset path
+     *  in the entity snapshot, undo/redo restore and DSJ-FBS journal record. */
+    CreateEntityCommand(
+        engine::IrrlichtSceneService* service,
+        engine::EntityKind kind,
+        std::string name,
+        core::LayerId layerId,
+        const core::Transform& transform,
+        SceneStructureCallback onStructureChanged,
+        EntityMutatedCallback onSelectEntity,
+        ProjectDeltaCallback onDelta,
+        std::string assetPath,
+        QUndoCommand* parent = nullptr
+    );
 
     void undo() override;
     void redo() override;
@@ -207,6 +259,7 @@ private:
     engine::IrrlichtSceneService* m_service{nullptr};
     engine::EntityKind m_kind{engine::EntityKind::Cube};
     std::string m_name;
+    std::string m_assetPath;
     core::LayerId m_layerId;
     core::Transform m_transform;
     engine::SceneEntityRecord m_snapshot;
@@ -216,6 +269,41 @@ private:
     ProjectDeltaCallback m_onDelta;
 
     void journalCreation();
+};
+
+/**
+ * One undo-stack transaction for a prefab drop/instantiation. The factory must
+ * itself be transactional and return every created entity (parents before
+ * children). Re-running the factory on redo preserves prefab-only components
+ * and relationships that a generic SceneEntityRecord snapshot cannot express.
+ */
+class InstantiatePrefabCommand final : public QUndoCommand {
+public:
+    using InstantiateFactory = std::function<std::vector<core::EntityId>(std::string* error)>;
+    using ErrorCallback = std::function<void(const std::string&)>;
+
+    InstantiatePrefabCommand(engine::IrrlichtSceneService* service,
+                             std::string prefabLabel,
+                             InstantiateFactory factory,
+                             SceneStructureCallback onStructureChanged,
+                             EntityMutatedCallback onSelectEntity,
+                             ProjectDeltaCallback onDelta = nullptr,
+                             ErrorCallback onError = nullptr,
+                             QUndoCommand* parent = nullptr);
+    void undo() override;
+    void redo() override;
+    [[nodiscard]] const std::vector<core::EntityId>& createdEntityIds() const noexcept { return m_createdIds; }
+
+private:
+    engine::IrrlichtSceneService* m_service{};
+    std::string m_prefabLabel;
+    InstantiateFactory m_factory;
+    SceneStructureCallback m_onStructureChanged;
+    EntityMutatedCallback m_onSelectEntity;
+    ProjectDeltaCallback m_onDelta;
+    ErrorCallback m_onError;
+    std::vector<core::EntityId> m_createdIds;
+    bool m_everCreated{};
 };
 
 class DeleteEntityCommand final : public QUndoCommand {
@@ -228,6 +316,15 @@ public:
         ProjectDeltaCallback onDelta = nullptr,
         QUndoCommand* parent = nullptr
     );
+    /** Delete several selected roots as one undoable/journaled transaction. */
+    DeleteEntityCommand(
+        engine::IrrlichtSceneService* service,
+        std::vector<core::EntityId> rootEntityIds,
+        SceneStructureCallback onStructureChanged,
+        EntityMutatedCallback onSelectEntity,
+        ProjectDeltaCallback onDelta = nullptr,
+        QUndoCommand* parent = nullptr
+    );
 
     void undo() override;
     void redo() override;
@@ -235,6 +332,8 @@ public:
 private:
     engine::IrrlichtSceneService* m_service{nullptr};
     engine::SceneEntityRecord m_snapshot;
+    std::vector<core::EntityId> m_rootIds;
+    std::vector<engine::SceneEntityRecord> m_subtreeSnapshots; // parent-before-child restore order
     SceneStructureCallback m_onStructureChanged;
     EntityMutatedCallback m_onSelectEntity;
     ProjectDeltaCallback m_onDelta;

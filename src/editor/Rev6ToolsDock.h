@@ -1,8 +1,10 @@
 #pragma once
 
 #include <QWidget>
+#include <QString>
 #include "core/Utf8Path.h"
 #include "runtime/RuntimeUI.h"
+#include "project/ProjectFile.h"
 #include <filesystem>
 #include <memory>
 
@@ -18,8 +20,6 @@ class QTabWidget;
 class QTimer;
 class QWidget;
 
-namespace irrcry::project { class ProjectStore; }
-
 namespace irrcry::editor {
 
 // Revision 6 developer tools: shader/material source, input maps, runtime UI
@@ -31,6 +31,8 @@ public:
     ~Rev6ToolsDock() override;
     void openShaderFile(const QString& path);
     void openMaterialFile(const QString& path);
+    /** Select a named tool page (Shader Language, Material Graph, Input Actions, Runtime UI Designer, Project / Recovery). */
+    bool activateToolPage(const QString& pageName);
     /** Rev. 10: the open project's store, or null when no .eproj session is active. */
     [[nodiscard]] project::ProjectStore* projectStore() const { return projectStore_.get(); }
     [[nodiscard]] std::filesystem::path lastAutosavePath() const { return lastAutosavePath_; }
@@ -42,9 +44,19 @@ public:
     }
     /** Adds a newly created/imported source asset to the active .eproj manifest. */
     bool registerAssetFile(const QString& absolutePath, const QString& assetTag);
+    /** Unity-style Build Settings scene list editor. */
+    void showBuildSettings();
+    [[nodiscard]] QString buildScenePath(std::size_t buildIndex, bool enabledOnly=true) const;
+    [[nodiscard]] int buildSceneIndex(const QString& path) const;
+    [[nodiscard]] int adjacentBuildSceneIndex(int currentIndex, int direction) const;
+    [[nodiscard]] project::Project projectSnapshot() const;
+    [[nodiscard]] QString shaderTargetId() const;
 signals:
     /** Emitted after a project was opened or created; the path is empty on close/failure. */
     void projectOpened(const QString& path);
+    void buildSceneRequested(const QString& projectRelativePath, int buildIndex);
+    void buildSettingsChanged();
+    void shaderTargetChanged(const QString& targetId);
 private:
     QWidget* buildShaderTab();
     QWidget* buildMaterialTab();

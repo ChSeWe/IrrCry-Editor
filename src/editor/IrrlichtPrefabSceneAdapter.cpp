@@ -59,7 +59,9 @@ engine::EntityKind parseEntityKind(std::string_view value) {
 
 class SceneSink final : public prefab::InstantiationSink {
 public:
-    explicit SceneSink(engine::IrrlichtSceneService& scene) : scene_(scene) {}
+    explicit SceneSink(engine::IrrlichtSceneService& scene, core::Vec3 worldOffset,
+                       std::vector<core::EntityId>* committedIds)
+        : scene_(scene), worldOffset_(worldOffset), committedIds_(committedIds) {}
 
     bool beginPrefab(const prefab::ResolvedPrefab& resolved, std::string*) override {
         rootGuid_ = resolved.guid;
@@ -78,6 +80,9 @@ public:
 
         core::Transform transform;
         transform.position = vectorProperty(transformComponent, "position", transform.position);
+        transform.position.x += worldOffset_.x;
+        transform.position.y += worldOffset_.y;
+        transform.position.z += worldOffset_.z;
         transform.rotationEulerDeg = vectorProperty(transformComponent, "rotationEulerDeg", transform.rotationEulerDeg);
         transform.scale = vectorProperty(transformComponent, "scale", transform.scale);
         if (!finite(transform.position) || !finite(transform.rotationEulerDeg) || !finite(transform.scale)) {
@@ -120,7 +125,12 @@ public:
 
     void endPrefab(bool committed) noexcept override {
         if (!committed) {
+            // Children are destroyed first; this avoids recursive parent deletion
+            // invalidating a later undo/journal operation.
             for (auto it = created_.rbegin(); it != created_.rend(); ++it) (void)scene_.destroyEntity(*it);
+            if (committedIds_) committedIds_->clear();
+        } else if (committedIds_) {
+            *committedIds_ = created_;
         }
         created_.clear();
         if (!committed) ids_.clear();
@@ -172,6 +182,8 @@ private:
     }
 
     engine::IrrlichtSceneService& scene_;
+    core::Vec3 worldOffset_{};
+    std::vector<core::EntityId>* committedIds_{};
     std::string rootGuid_;
     std::string instanceGuid_;
     std::vector<core::EntityId> created_;
@@ -182,6 +194,15 @@ private:
 bool instantiatePrefabAsset(const std::filesystem::path& assetPath,
                             engine::IrrlichtSceneService& scene,
                             prefab::Diagnostic* diagnostic) {
+    return instantiatePrefabAsset(assetPath, scene, {}, nullptr, diagnostic);
+}
+
+bool instantiatePrefabAsset(const std::filesystem::path& assetPath,
+                            engine::IrrlichtSceneService& scene,
+                            const core::Vec3& worldOffset,
+                            std::vector<core::EntityId>* createdEntityIds,
+                            prefab::Diagnostic* diagnostic) {
+    if (createdEntityIds) createdEntityIds->clear();
     prefab::PrefabDefinition requested;
     if (!prefab::load(assetPath, requested, diagnostic)) return false;
 
@@ -214,7 +235,7 @@ bool instantiatePrefabAsset(const std::filesystem::path& assetPath,
         loadedRequested = true;
     }
     if (!loadedRequested && !registry.find(requested.guid)) return false;
-    SceneSink sink(scene);
+    SceneSink sink(scene, worldOffset, createdEntityIds);
     return registry.instantiate(requested.guid, sink, diagnostic);
 }
 

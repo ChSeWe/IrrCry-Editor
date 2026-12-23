@@ -13,6 +13,21 @@
 #include <vector>
 int main(){using namespace irrcry;namespace fs=std::filesystem;auto dir=fs::temp_directory_path()/"irrcry_rev6_asset_tests";fs::remove_all(dir);fs::create_directories(dir);std::string err;
  assetfmt::Asset a;a.type=assetfmt::AssetType::Texture;a.guid=assetfmt::Guid("12345678-1234-4234-9234-123456789abc");a.dependencies.emplace_back("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");assetfmt::Chunk c;c.id=assetfmt::ChunkData;c.alignment=16;c.bytes={std::byte{1},std::byte{2},std::byte{3}};a.chunks.push_back(c);assetfmt::Chunk meta;meta.id=assetfmt::ChunkMeta;meta.alignment=8;meta.bytes={std::byte{9},std::byte{8}};a.chunks.push_back(meta);auto assetPath=dir/"test.easset";assert(assetfmt::writeEAsset(assetPath,a,&err));assetfmt::Asset b;assert(assetfmt::readEAsset(assetPath,b,&err));assert(b.guid==a.guid&&b.dependencies==a.dependencies&&b.chunks.size()==2);assert(b.chunks[0].bytes.size()==3&&b.chunks[1].id==assetfmt::ChunkMeta);/* DEPS round-trips through Asset::dependencies, not chunks: rewriting must work. */const auto rewritePath=dir/"rewrite.easset";assert(assetfmt::writeEAsset(rewritePath,b,&err));assetfmt::Asset b2;assert(assetfmt::readEAsset(rewritePath,b2,&err));assert(b2.dependencies==a.dependencies&&b2.chunks.size()==2);
+ // New asset-domain IDs are serialized without changing the existing v1 container header.
+ for (const auto type : {assetfmt::AssetType::Sprite, assetfmt::AssetType::SpriteAtlas,
+                         assetfmt::AssetType::TileSet, assetfmt::AssetType::TileMapLayer,
+                         assetfmt::AssetType::ShaderInclude, assetfmt::AssetType::ShadowMesh,
+                         assetfmt::AssetType::AudioInteractive, assetfmt::AssetType::DataAsset,
+                         assetfmt::AssetType::NavigationPolygon, assetfmt::AssetType::VegetationSet}) {
+   assetfmt::Asset typed; typed.type=type;
+   typed.guid=assetfmt::Guid("33333333-4444-4555-8666-777777777777");
+   assetfmt::Chunk payload; payload.id=assetfmt::ChunkData; payload.bytes={std::byte{0x2a}};
+   typed.chunks.push_back(payload);
+   const auto typedPath=dir/("typed-"+std::to_string(static_cast<unsigned>(type))+".easset");
+   assert(assetfmt::writeEAsset(typedPath,typed,&err));
+   assetfmt::Asset typedRead; assert(assetfmt::readEAsset(typedPath,typedRead,&err));
+   assert(typedRead.type==type && typedRead.chunks.size()==1 && typedRead.chunks[0].bytes==payload.bytes);
+ }
  assetfmt::Asset noDeps;noDeps.type=assetfmt::AssetType::RawFile;noDeps.guid=assetfmt::Guid("22222222-3333-4444-8555-666666666666");noDeps.headerFlags=assetfmt::HasDependencies;assetfmt::Chunk noDepsData;noDepsData.id=assetfmt::ChunkData;noDepsData.bytes={std::byte{7}};noDeps.chunks.push_back(noDepsData);const auto noDepsPath=dir/"no-deps.easset";assert(assetfmt::writeEAsset(noDepsPath,noDeps,&err));assetfmt::Asset noDepsRead;assert(assetfmt::readEAsset(noDepsPath,noDepsRead,&err));assert((noDepsRead.headerFlags&assetfmt::HasDependencies)==0);
  for (const auto codec : {assetfmt::Compression::LZ4, assetfmt::Compression::Zstd}) {
    if (!assetfmt::supportsCompression(codec)) continue;

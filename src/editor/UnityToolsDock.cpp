@@ -25,12 +25,14 @@ UnityToolsDock::UnityToolsDock(engine::IrrlichtSceneService* sceneService, QWidg
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(6, 6, 6, 6);
 
-    auto* tabs = new QTabWidget(this);
-    root->addWidget(tabs);
+    m_tabs = new QTabWidget(this);
+    root->addWidget(m_tabs);
+    auto* tabs = m_tabs;
 
     // --- Tab 1: UPM Packages, Git URL, Scoped Registry & Addressables ---
     {
         auto* page = new QWidget(tabs);
+        page->setObjectName(QStringLiteral("unity.packageManager"));
         auto* vl = new QVBoxLayout(page);
 
         m_pkgList = new QListWidget(page);
@@ -61,7 +63,7 @@ UnityToolsDock::UnityToolsDock(engine::IrrlichtSceneService* sceneService, QWidg
         auto* page = new QWidget(tabs);
         auto* vl = new QVBoxLayout(page);
 
-        auto* soGroup = new QGroupBox(QStringLiteral("ScriptableObject Data Assets"), page);
+        auto* soGroup = new QGroupBox(QStringLiteral("ScriptableObject Data Assets"), page);soGroup->setObjectName(QStringLiteral("unity.scriptableObjects"));
         auto* soLayout = new QVBoxLayout(soGroup);
         m_soCombo = new QComboBox(soGroup);
         connect(m_soCombo, &QComboBox::currentIndexChanged, this, &UnityToolsDock::onSoSelectionChanged);
@@ -71,7 +73,7 @@ UnityToolsDock::UnityToolsDock(engine::IrrlichtSceneService* sceneService, QWidg
         soLayout->addWidget(m_soFieldsList);
         vl->addWidget(soGroup);
 
-        auto* varGroup = new QGroupBox(QStringLiteral("Prefab Variants (Overrides without Breaking Base)"), page);
+        auto* varGroup = new QGroupBox(QStringLiteral("Prefab Variants (Overrides without Breaking Base)"), page);varGroup->setObjectName(QStringLiteral("unity.prefabVariants"));
         auto* varLayout = new QVBoxLayout(varGroup);
         m_variantsList = new QListWidget(varGroup);
         varLayout->addWidget(m_variantsList, 1);
@@ -94,7 +96,7 @@ UnityToolsDock::UnityToolsDock(engine::IrrlichtSceneService* sceneService, QWidg
         auto* page = new QWidget(tabs);
         auto* vl = new QVBoxLayout(page);
 
-        auto* animGroup = new QGroupBox(QStringLiteral("Animator Controller (Player2D_AC | AnyState)"), page);
+        auto* animGroup = new QGroupBox(QStringLiteral("Animator Controller (Player2D_AC | AnyState)"), page);animGroup->setObjectName(QStringLiteral("unity.animator"));
         auto* form = new QFormLayout(animGroup);
 
         m_animStateLabel = new QLabel(QStringLiteral("Idle"), animGroup);
@@ -118,7 +120,7 @@ UnityToolsDock::UnityToolsDock(engine::IrrlichtSceneService* sceneService, QWidg
         form->addRow(jumpTrigBtn);
         vl->addWidget(animGroup);
 
-        auto* corGroup = new QGroupBox(QStringLiteral("Multi-Frame Coroutine Scheduler"), page);
+        auto* corGroup = new QGroupBox(QStringLiteral("Multi-Frame Coroutine Scheduler"), page);corGroup->setObjectName(QStringLiteral("unity.coroutines"));
         auto* corLayout = new QHBoxLayout(corGroup);
         m_coroutineStatusLabel = new QLabel(QStringLiteral("Active Coroutines: 0"), corGroup);
         auto* testCorBtn = new QPushButton(QStringLiteral("Start 1.5s Coroutine"), corGroup);
@@ -136,7 +138,7 @@ UnityToolsDock::UnityToolsDock(engine::IrrlichtSceneService* sceneService, QWidg
         auto* page = new QWidget(tabs);
         auto* vl = new QVBoxLayout(page);
 
-        auto* playGroup = new QGroupBox(QStringLiteral("Enter Play Mode Options (Fast Iteration)"), page);
+        auto* playGroup = new QGroupBox(QStringLiteral("Enter Play Mode Options (Fast Iteration)"), page);playGroup->setObjectName(QStringLiteral("unity.playMode"));
         auto* playLayout = new QVBoxLayout(playGroup);
         m_noDomainReloadCheck = new QCheckBox(QStringLiteral("Disable Domain Reload (ed_fastPlayNoDomainReload)"), playGroup);
         m_noSceneReloadCheck = new QCheckBox(QStringLiteral("Disable Scene Reload (ed_fastPlayNoSceneReload)"), playGroup);
@@ -152,7 +154,7 @@ UnityToolsDock::UnityToolsDock(engine::IrrlichtSceneService* sceneService, QWidg
         playLayout->addWidget(m_noSceneReloadCheck);
         vl->addWidget(playGroup);
 
-        auto* buildGroup = new QGroupBox(QStringLiteral("Build Profile & Target Platform"), page);
+        auto* buildGroup = new QGroupBox(QStringLiteral("Build Profile & Target Platform"), page);buildGroup->setObjectName(QStringLiteral("unity.buildProfile"));
         auto* bl = new QVBoxLayout(buildGroup);
         m_buildTargetCombo = new QComboBox(buildGroup);
         m_buildTargetCombo->addItems({
@@ -200,6 +202,30 @@ UnityToolsDock::UnityToolsDock(engine::IrrlichtSceneService* sceneService, QWidg
 
 UnityToolsDock::~UnityToolsDock() {
     m_refreshTimer.stop();
+}
+
+bool UnityToolsDock::focusTool(const QString& toolId) {
+    if (!m_tabs || toolId.isEmpty()) return false;
+    if (auto* target = findChild<QWidget*>(toolId)) {
+        QWidget* page = target;
+        while (page && m_tabs->indexOf(page) < 0) page = page->parentWidget();
+        if (page) m_tabs->setCurrentWidget(page);
+        target->setFocusPolicy(Qt::StrongFocus);
+        target->setFocus(Qt::OtherFocusReason);
+        return true;
+    }
+    return false;
+}
+
+bool UnityToolsDock::activateToolPage(const QString& pageName) {
+    if (!m_tabs) return false;
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        if (m_tabs->tabText(i).compare(pageName, Qt::CaseInsensitive) == 0) {
+            m_tabs->setCurrentIndex(i);
+            return true;
+        }
+    }
+    return false;
 }
 
 void UnityToolsDock::refreshAll() {

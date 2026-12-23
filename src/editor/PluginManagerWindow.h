@@ -45,9 +45,13 @@ private:
         QString description;
         QString directory;
         QString binary;
+        QString gameModule;
+        QString abiHash;
+        QStringList capabilities;
         QStringList dependencies;
         QString api;
         int qtMajor{0};
+        bool isEplugin{false};
         bool builtIn{false};
         bool enabled{false};
         bool available{true};

@@ -20,6 +20,7 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QSlider>
+#include <QSize>
 #include <QSplitter>
 #include <QVBoxLayout>
 #include <QMessageBox>
@@ -93,8 +94,8 @@ TrackViewDock::TrackViewDock(engine::IrrlichtSceneService* sceneService, QWidget
     auto* controls = new QHBoxLayout();
     m_playButton = new QPushButton(this);
     m_stopButton = new QPushButton(this);
-    icons::applyIconOnly(m_playButton, QStringLiteral("animated_sprite"), QStringLiteral("Play sequence"), 22);
-    icons::applyIconOnly(m_stopButton, QStringLiteral("hot_reload"), QStringLiteral("Stop sequence playback"), 22);
+    icons::applyButtonIcon(m_playButton, QStringLiteral("play"), QStringLiteral("Play sequence"), 18);
+    icons::applyButtonIcon(m_stopButton, QStringLiteral("stop"), QStringLiteral("Stop sequence playback"), 18);
     m_playButton->setFixedSize(32, 30);
     m_stopButton->setFixedSize(32, 30);
     m_sequenceName = new QLineEdit(QStringLiteral("Cutscene_01"), this);
@@ -113,9 +114,9 @@ TrackViewDock::TrackViewDock(engine::IrrlichtSceneService* sceneService, QWidget
     m_addKeyButton = new QPushButton(this);
     m_delTrackButton = new QPushButton(this);
     m_sequencePropertiesButton = new QPushButton(this);
-    icons::applyIconOnly(m_addKeyButton, QStringLiteral("timeline"), QStringLiteral("Add keyframe"), 22);
-    icons::applyIconOnly(m_delTrackButton, QStringLiteral("delta_journal"), QStringLiteral("Remove selected track"), 22);
-    icons::applyIconOnly(m_sequencePropertiesButton, QStringLiteral("project_eproj"), QStringLiteral("Sequence properties"), 22);
+    icons::applyButtonIcon(m_addKeyButton, QStringLiteral("keyframe"), QStringLiteral("Add keyframe"), 18);
+    icons::applyButtonIcon(m_delTrackButton, QStringLiteral("delete"), QStringLiteral("Remove selected track"), 18);
+    icons::applyButtonIcon(m_sequencePropertiesButton, QStringLiteral("settings"), QStringLiteral("Sequence properties"), 18);
     m_addKeyButton->setFixedSize(32, 30);
     m_delTrackButton->setFixedSize(32, 30);
     m_sequencePropertiesButton->setFixedSize(32, 30);
@@ -211,7 +212,9 @@ void TrackViewDock::refreshFromService() {
     const int sliderValue = static_cast<int>((tv.currentTime() / std::max(0.1f, sequence.durationSec)) * 1000.0f);
     m_timeSlider->setValue(sliderValue);
     m_timeLabel->setText(QStringLiteral("%1 s / %2 s").arg(tv.currentTime(), 0, 'f', 2).arg(sequence.durationSec, 0, 'f', 2));
-    m_playButton->setText(tv.isPlaying() ? QStringLiteral("Ⅱ Pause") : QStringLiteral("▶ Play"));
+    m_playButton->setText(tv.isPlaying() ? QStringLiteral("Pause") : QStringLiteral("Play"));
+    m_playButton->setIcon(icons::get(tv.isPlaying() ? QStringLiteral("pause") : QStringLiteral("play")));
+    m_playButton->setToolTip(tv.isPlaying() ? QStringLiteral("Pause sequence playback") : QStringLiteral("Play sequence"));
 
     const int oldRow = m_trackList->currentRow();
     m_trackList->clear();

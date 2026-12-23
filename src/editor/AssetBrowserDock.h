@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QWidget>
+#include <QString>
 
 #include <memory>
 #include <vector>
@@ -11,6 +12,8 @@ class QListWidget;
 class QListWidgetItem;
 class QPushButton;
 class QLabel;
+
+namespace irrcry::assets { class AssetDatabase; }
 
 namespace irrcry::shader::tiers {
 class ShaderWarmupService;
@@ -34,6 +37,8 @@ public:
     ~AssetBrowserDock() override;
 
     void setRootPath(const QString& path);
+    /** Selects the shader backend used by automatic .eshader warmup. */
+    void setShaderTargetId(const QString& targetId);
     void refreshAssets();
     void requestCreateAsset();
     [[nodiscard]] QString rootPath() const { return m_rootPath; }
@@ -51,6 +56,7 @@ signals:
     void openPrefabAssetRequested(const QString& filePath);
     void openMaterialRequested(const QString& filePath);
     void openShaderRequested(const QString& filePath);
+    void openAuthoringDocumentRequested(const QString& filePath);
     // Rev. 11: .eclass opens in the script editor's class panel; .lua in its text editor.
     void openScriptClassRequested(const QString& filePath);
     void openLuaScriptRequested(const QString& filePath);
@@ -83,11 +89,13 @@ private:
     QPushButton* m_rcButton{nullptr};
     QListWidget* m_assetList{nullptr};
     std::shared_ptr<bool> m_alive{std::make_shared<bool>(true)};
+    std::unique_ptr<assets::AssetDatabase> m_assetDatabase;
 #if IRRCRY_ENABLE_SHADER_HOT_TIERING
     QString m_driverRenderer;
     QString m_driverVersion;
     QString m_lastWarmupKey;
     std::vector<QString> m_warmupShaderFiles;
+    QString m_shaderTargetId{QStringLiteral("nvidia_kepler_gl33")};
     std::unique_ptr<shader::tiers::ShaderWarmupService> m_warmupService;
 #endif
 };

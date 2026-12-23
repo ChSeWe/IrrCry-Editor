@@ -30,6 +30,10 @@ public:
     void rebuildTree();
     void setSelectedEntity(core::EntityId entityId);
     [[nodiscard]] core::EntityId selectedEntity() const noexcept { return m_selectedEntity; }
+    [[nodiscard]] std::vector<core::EntityId> selectedEntities() const;
+    void selectAllEntities();
+    void selectNoEntities();
+    void invertEntitySelection();
     [[nodiscard]] core::LayerId activeLayer() const noexcept { return m_activeLayer; }
     /** Rev. 10 journaling: editor mutations forward serialized deltas to the project store. */
     void setProjectDeltaSink(ProjectDeltaCallback sink) { m_projectDeltaSink = std::move(sink); }
@@ -51,6 +55,7 @@ private:
     void applyFilter();
     void spawnEntityViaUndo(engine::EntityKind kind, core::LayerId targetLayer);
     void deleteEntityViaUndo(core::EntityId entityId);
+    void deleteEntitiesViaUndo(std::vector<core::EntityId> entityIds);
 
     engine::IrrlichtSceneService* m_sceneService{nullptr};
     QUndoStack* m_undoStack{nullptr};
@@ -61,6 +66,7 @@ private:
     QTreeWidget* m_tree{nullptr};
 
     core::EntityId m_selectedEntity;
+    std::vector<core::EntityId> m_selectedEntities;
     core::LayerId  m_activeLayer;
     bool m_isRebuilding{false};
 };

@@ -424,6 +424,15 @@ void Scene2DDock::rebuildExportFieldsUI(const engine::Node2DRecord& rec) {
     }
 }
 
+bool Scene2DDock::setActiveTool(Viewport2DTool tool) {
+    if (!m_toolCombo) return false;
+    const int index = m_toolCombo->findData(static_cast<int>(tool));
+    if (index < 0) return false;
+    m_toolCombo->setCurrentIndex(index);
+    m_toolCombo->setFocus(Qt::OtherFocusReason);
+    return true;
+}
+
 void Scene2DDock::setSelectedAsset(const QString& filePath, const QString& assetTag, const QString& projectRoot) {
     m_selectedAssetPath = filePath;
     m_selectedAssetTag = assetTag;

@@ -59,10 +59,7 @@ std::optional<std::string> readTextFile(const std::filesystem::path& p) {
     if(!f)return std::nullopt;
     return std::string{std::istreambuf_iterator<char>(f),{}};
 }
-const char* targetName(shader::Target target) noexcept {
-    switch(target){case shader::Target::LegacyGL21:return "GL21";case shader::Target::KeplerGL33:return "GL33";}
-    return "GL33";
-}
+
 } // namespace
 
 std::string DriverFingerprint::key() const {
@@ -74,7 +71,7 @@ ShaderWarmupService::ShaderWarmupService(TierVariantCompiler compiler,std::files
 
 std::uint64_t ShaderWarmupService::hashSource(std::string_view source) noexcept {
     std::uint64_t h=1469598103934665603ull;
-    for(unsigned char c:source){h^=c;h*=1099511628211ull;}
+    for (const char rawByte : source) { h ^= static_cast<unsigned char>(rawByte); h *= 1099511628211ull; }
     return h;
 }
 
@@ -86,7 +83,7 @@ void ShaderWarmupService::readIndex(shader::Target target,const DriverFingerprin
     std::istringstream in{*text};
     std::string line;
     if(!std::getline(in,line))return;
-    const auto expected=std::string(IndexHeader)+"\t"+std::to_string(IndexVersion)+"\t"+targetName(target)+"\t"+driver.key();
+    const auto expected=std::string(IndexHeader)+"\t"+std::to_string(IndexVersion)+"\t"+shader::targetName(target)+"\t"+driver.key();
     if(line!=expected){return;} // different target/driver generation: rebuild from scratch
     while(std::getline(in,line)) {
         if(line.empty())continue;
@@ -110,7 +107,7 @@ void ShaderWarmupService::readIndex(shader::Target target,const DriverFingerprin
 
 void ShaderWarmupService::writeIndex(shader::Target target,const DriverFingerprint& driver,std::string* error) const {
     std::ostringstream out;
-    out<<IndexHeader<<'\t'<<IndexVersion<<'\t'<<targetName(target)<<'\t'<<driver.key()<<'\n';
+    out<<IndexHeader<<'\t'<<IndexVersion<<'\t'<<shader::targetName(target)<<'\t'<<driver.key()<<'\n';
     for(const auto& [key,entry]:index_)
         out<<key.first<<'\t'<<static_cast<unsigned>(entry.tier)<<'\t'<<toHex(entry.sourceHash)
            <<'\t'<<toHex(entry.variantHash)<<'\t'<<entry.blobName<<'\n';

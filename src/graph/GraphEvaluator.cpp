@@ -1,6 +1,9 @@
 #include "graph/GraphEvaluator.h"
 #include "core/Logger.h"
 #include "graph/NodeRegistry.h"
+#if defined(IRCRY_HAS_EVENTS) && IRCRY_HAS_EVENTS
+#include "events/LevelEventSystem.h"
+#endif
 #include "runtime/Profiler.h"
 #include <algorithm>
 #include <cstring>
@@ -31,6 +34,9 @@ void GraphEvaluator::setEventBus(events::EventBus* eventBus) {
 }
 
 void GraphEvaluator::reset(const Graph* rootGraph) {
+#if defined(IRCRY_HAS_EVENTS) && IRCRY_HAS_EVENTS
+    events::clearFlowGraphConditionPoints();
+#endif
     m_deltaTime = 0.0f;
     m_elapsedTime = 0.0f;
     m_debugState = DebugState::Idle;

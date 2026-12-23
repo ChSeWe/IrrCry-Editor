@@ -17,7 +17,17 @@ struct RenderItemKey {
 /** Layout: pass[3] | shader[12] | material[12] | atlas[12] | depth[25]. */
 [[nodiscard]] std::uint64_t makeRenderSortKey(const RenderItemKey&) noexcept;
 struct DrawItem { std::uint64_t sortKey{}; std::uint32_t objectId{}; std::uint32_t indexCount{}; };
+struct DrawBatch {
+    std::uint64_t compatibilityKey{};
+    std::size_t firstItem{};
+    std::size_t itemCount{};
+    std::uint64_t totalIndices{};
+    RenderPass pass{RenderPass::Opaque};
+};
 void sortDrawItems(std::span<DrawItem> items);
+/** Build adjacent compatible draw groups after sorting. Transparent groups remain
+ * depth ordered; they are never reordered to improve material locality. */
+[[nodiscard]] std::vector<DrawBatch> buildDrawBatches(std::span<const DrawItem> sortedItems);
 [[nodiscard]] bool passesSmallFeatureCull(float projectedPixelDiameter, float minimumPixels = 1.5f) noexcept;
 [[nodiscard]] std::uint32_t quantizeDepth(float normalizedDepth) noexcept;
 

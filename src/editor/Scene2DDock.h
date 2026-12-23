@@ -6,6 +6,7 @@
 
 #include <QTimer>
 #include <QWidget>
+#include <QString>
 
 class QCheckBox;
 class QComboBox;
@@ -34,6 +35,7 @@ public:
     void rebuildTree();
     void setSelectedNode2D(core::Node2DId id);
     void refreshInspector();
+    bool setActiveTool(Viewport2DTool tool);
     /** Receives the Asset Browser selection; useSelectedAsset() applies compatible resources. */
     void setSelectedAsset(const QString& filePath, const QString& assetTag, const QString& projectRoot);
 

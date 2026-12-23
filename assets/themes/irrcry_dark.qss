@@ -8,6 +8,7 @@ QWidget {
     color: #dcdedf;
     font-family: "Segoe UI", "Inter", sans-serif;
     font-size: 9pt;
+    selection-background-color: #1e6f9c;
 }
 
 QMainWindow::separator {
@@ -75,7 +76,8 @@ QToolButton {
     background-color: #32363c;
     border: 1px solid #3f444c;
     border-radius: 2px;
-    padding: 4px 9px;
+    padding: 3px 6px;
+    min-height: 22px;
     color: #dcdedf;
 }
 
@@ -107,7 +109,8 @@ QDockWidget {
 QDockWidget::title {
     background-color: #2f3339;
     border-bottom: 1px solid #1b1d20;
-    padding: 5px 8px;
+    padding: 4px 7px;
+    min-height: 18px;
     font-weight: 600;
     color: #e5e7eb;
     text-align: left;
@@ -123,7 +126,7 @@ QTabBar::tab {
     background-color: #202226;
     border: 1px solid #34383f;
     border-bottom: none;
-    padding: 5px 12px;
+    padding: 4px 10px;
     margin-right: 2px;
     color: #9ca3af;
 }
@@ -246,6 +249,7 @@ QTreeWidget::indicator:checked {
 QPlainTextEdit#ConsoleOutput {
     font-family: "Cascadia Mono", "Consolas", monospace;
     font-size: 9pt;
+    selection-background-color: #1e6f9c;
     background-color: #16181b;
 }
 
@@ -267,7 +271,7 @@ QPushButton {
     background-color: #34383f;
     border: 1px solid #454a54;
     border-radius: 2px;
-    padding: 5px 12px;
+    padding: 4px 10px;
     color: #e2e4e8;
 }
 
@@ -381,3 +385,11 @@ QListWidget::item:selected {
     background-color: #254b59;
     border-color: #58bfd2;
 }
+
+/* Reference workspace density and recognisable panel affordances. */
+QDockWidget::title { color: #e8f4fb; }
+QHeaderView::section { background: #2b3037; color: #cbd6df; border: 1px solid #3b414a; padding: 3px 5px; }
+QToolButton[editorIconOnly="true"] { padding: 2px; min-width: 24px; min-height: 24px; }
+QToolButton:checked { background: #1d5e83; border-color: #4bc7f1; }
+QStatusBar { background: #25292e; border-top: 1px solid #171a1e; }
+QTabBar::tab { min-height: 20px; }

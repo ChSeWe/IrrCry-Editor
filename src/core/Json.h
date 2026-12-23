@@ -33,7 +33,29 @@ private:
  std::string str(){if(!take('"'))fail("expected string");std::string o;while(p_<s_.size()){char c=s_[p_++];if(c=='"')return o;if(static_cast<unsigned char>(c)<0x20)fail("control character in string");if(c!='\\'){o.push_back(c);continue;}if(p_>=s_.size())fail("incomplete escape");c=s_[p_++];switch(c){case '"':case '\\':case '/':o.push_back(c);break;case 'b':o.push_back('\b');break;case 'f':o.push_back('\f');break;case 'n':o.push_back('\n');break;case 'r':o.push_back('\r');break;case 't':o.push_back('\t');break;case 'u':{if(p_+4>s_.size())fail("short unicode escape");unsigned cp=0;for(int i=0;i<4;++i){char h=s_[p_++];int v=h>='0'&&h<='9'?h-'0':h>='a'&&h<='f'?h-'a'+10:h>='A'&&h<='F'?h-'A'+10:-1;if(v<0)fail("invalid unicode escape");cp=(cp<<4)|unsigned(v);}if(cp<0x80)o.push_back(char(cp));else if(cp<0x800){o.push_back(char(0xc0|(cp>>6)));o.push_back(char(0x80|(cp&63)));}else{o.push_back(char(0xe0|(cp>>12)));o.push_back(char(0x80|((cp>>6)&63)));o.push_back(char(0x80|(cp&63)));}break;}default:fail("invalid string escape");}}fail("unterminated string");}
  Value value(){ws();if(p_>=s_.size())fail("expected value");char c=s_[p_];if(c=='"')return Value(str());if(c=='{'){if(depth_>=MaxDepth)fail("nesting too deep");DepthGuard guard{depth_};++depth_;++p_;Value::Object o;ws();if(take('}'))return o;for(;;){auto k=str();if(!take(':'))fail("expected colon");o.insert_or_assign(std::move(k),value());if(take('}'))break;if(!take(','))fail("expected comma");}return o;}if(c=='['){if(depth_>=MaxDepth)fail("nesting too deep");DepthGuard guard{depth_};++depth_;++p_;Value::Array a;ws();if(take(']'))return a;for(;;){a.push_back(value());if(take(']'))break;if(!take(','))fail("expected comma");}return a;}if(s_.substr(p_,4)=="true"){p_+=4;return true;}if(s_.substr(p_,5)=="false"){p_+=5;return false;}if(s_.substr(p_,4)=="null"){p_+=4;return nullptr;}const auto start=p_;if(c=='-')++p_;while(p_<s_.size()&&std::isdigit(static_cast<unsigned char>(s_[p_])))++p_;if(p_<s_.size()&&s_[p_]=='.'){++p_;while(p_<s_.size()&&std::isdigit(static_cast<unsigned char>(s_[p_])))++p_;}if(p_<s_.size()&&(s_[p_]=='e'||s_[p_]=='E')){++p_;if(p_<s_.size()&&(s_[p_]=='+'||s_[p_]=='-'))++p_;while(p_<s_.size()&&std::isdigit(static_cast<unsigned char>(s_[p_])))++p_;}if(start==p_)fail("invalid value");double n{};auto token=s_.substr(start,p_-start);try{n=std::stod(std::string(token));}catch(...){fail("invalid number");}if(!std::isfinite(n))fail("non-finite number");return n;}
 };
-inline void quote(std::string&out,std::string_view s){out.push_back('"');for(unsigned char c:s){switch(c){case '"':out+="\\\"";break;case '\\':out+="\\\\";break;case '\n':out+="\\n";break;case '\r':out+="\\r";break;case '\t':out+="\\t";break;default:if(c<0x20){char b[7];std::sprintf(b,"\\u%04x",c);out+=b;}else out.push_back(char(c));}}out.push_back('"');}
+inline void quote(std::string& out, std::string_view value) {
+    out.push_back('"');
+    for (const char rawByte : value) {
+        const auto byte = static_cast<unsigned char>(rawByte);
+        switch (byte) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (byte < 0x20) {
+                    char buffer[7];
+                    std::sprintf(buffer, "\\u%04x", static_cast<unsigned>(byte));
+                    out += buffer;
+                } else {
+                    out.push_back(rawByte);
+                }
+                break;
+        }
+    }
+    out.push_back('"');
+}
 inline void dumpTo(std::string&o,const Value&v,int indent,int depth){const std::string pad(static_cast<std::size_t>(depth*indent),' '),child(static_cast<std::size_t>((depth+1)*indent),' ');if(std::holds_alternative<std::nullptr_t>(v.data))o+="null";else if(v.isBool())o+=v.boolean()?"true":"false";else if(v.isNumber()){char b[64];auto [p,e]=std::to_chars(b,b+64,v.number());o.append(b,p);}else if(v.isString())quote(o,v.string());else if(v.isArray()){o.push_back('[');bool first=true;for(const auto&x:v.array()){if(!first)o.push_back(',');if(indent)o+='\n';o+=child;dumpTo(o,x,indent,depth+1);first=false;}if(!first&&indent){o+='\n';o+=pad;}o.push_back(']');}else{o.push_back('{');bool first=true;for(const auto&[k,x]:v.object()){if(!first)o.push_back(',');if(indent)o+='\n';o+=child;quote(o,k);o+=indent?": ":":";dumpTo(o,x,indent,depth+1);first=false;}if(!first&&indent){o+='\n';o+=pad;}o.push_back('}');}}
 inline std::string dump(const Value&v,int indent=2){std::string o;dumpTo(o,v,indent,0);if(indent)o.push_back('\n');return o;}
 inline bool asString(const Value*v,std::string&out){if(!v||!v->isString())return false;out=v->string();return true;}

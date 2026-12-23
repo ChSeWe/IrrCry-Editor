@@ -75,6 +75,12 @@ bool AssetManager::mountDirectory(const std::filesystem::path& directory) {
     return true;
 }
 
+void AssetManager::setPathRedirectResolver(std::function<std::optional<std::string>(std::string_view)> resolver) {
+    std::lock_guard lock(m_mutex);
+    m_pathRedirectResolver = std::move(resolver);
+    m_cache.clear(); // Old aliases may point at a different cache identity now.
+}
+
 void AssetManager::clearMounts() {
     std::lock_guard lock(m_mutex);
     m_mounts.clear();
@@ -129,11 +135,16 @@ std::uint64_t AssetManager::hashBytes(const std::uint8_t* data, std::size_t size
 std::shared_ptr<const AssetBlob> AssetManager::load(std::string_view virtualPath) {
     Profiler::Scope profile(Profiler::global(), "Assets.Load");
     if (!isSafeVirtualPath(virtualPath)) return {};
-    const std::string key(virtualPath);
     std::lock_guard lock(m_mutex);
+    std::string key(virtualPath);
+    if (m_pathRedirectResolver) {
+        const auto redirected = m_pathRedirectResolver(key);
+        if (!redirected || !isSafeVirtualPath(*redirected)) return {};
+        key = *redirected;
+    }
     if (const auto it = m_cache.find(key); it != m_cache.end()) return it->second;
     std::vector<std::uint8_t> bytes;
-    if (const auto path = resolve(virtualPath)) {
+    if (const auto path = resolve(key)) {
         std::ifstream file(*path, std::ios::binary);
         if (!file) return {};
         bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());

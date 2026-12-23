@@ -44,7 +44,7 @@ PortValue PortValue::makeDefault(core::PortDataType type) {
         case core::PortDataType::Vec4: return makeVec4({});
         case core::PortDataType::Quaternion: return makeQuaternion({});
         case core::PortDataType::String: return makeString({});
-        case core::PortDataType::EntityId: return makeEntityId({});
+        case core::PortDataType::EntityReference: return makeEntityId({});
         case core::PortDataType::Geometry: return makeGeometry(std::make_shared<GeometryData>());
     }
     return {};
@@ -120,7 +120,7 @@ std::string PortValue::serializeToString() const {
         case core::PortDataType::Vec4: { const auto v=asVec4(); out<<v.x<<','<<v.y<<','<<v.z<<','<<v.w; return out.str(); }
         case core::PortDataType::Quaternion: { const auto q=asQuaternion(); out<<q.x<<','<<q.y<<','<<q.z<<','<<q.w; return out.str(); }
         case core::PortDataType::String: if (const auto* s=std::get_if<std::string>(&data)) return *s; return {};
-        case core::PortDataType::EntityId: out<<asEntityId().value; return out.str();
+        case core::PortDataType::EntityReference: out<<asEntityId().value; return out.str();
         case core::PortDataType::Geometry: {
             const auto g=asGeometry();
             if (!g || !g->valid()) return "G1|0|-|0|-";
@@ -156,7 +156,7 @@ PortValue PortValue::deserializeFromString(core::PortDataType type, const std::s
             return makeDefault(type);
         }
         case core::PortDataType::String: return makeString(text);
-        case core::PortDataType::EntityId: { std::uint64_t v{}; std::from_chars(text.data(),text.data()+text.size(),v); return makeEntityId(core::EntityId{v}); }
+        case core::PortDataType::EntityReference: { std::uint64_t v{}; std::from_chars(text.data(),text.data()+text.size(),v); return makeEntityId(core::EntityId{v}); }
         case core::PortDataType::Geometry: {
             auto g=std::make_shared<GeometryData>();
             const auto parts=split(text,'|');
@@ -196,7 +196,7 @@ PortValue convertPortValue(const PortValue& value, core::PortDataType target) {
         case core::PortDataType::Quaternion: return PortValue::makeQuaternion(value.asQuaternion());
         case core::PortDataType::Geometry: return PortValue::makeGeometry(value.asGeometry());
         case core::PortDataType::String: return PortValue::makeString(value.asString());
-        case core::PortDataType::EntityId: return PortValue::makeEntityId(value.asEntityId());
+        case core::PortDataType::EntityReference: return PortValue::makeEntityId(value.asEntityId());
     }
     return PortValue::makeDefault(target);
 }

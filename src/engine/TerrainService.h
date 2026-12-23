@@ -80,6 +80,8 @@ public:
 
     [[nodiscard]] std::string serializeHeights() const;
     bool deserializeHeights(const std::string& data);
+    [[nodiscard]] std::string serializePaintLayers() const;
+    bool deserializePaintLayers(const std::string& data);
 
     [[nodiscard]] const std::vector<float>& heights() const noexcept { return m_heights; }
     [[nodiscard]] const std::vector<float>& paintLayers() const noexcept { return m_paintLayer; }

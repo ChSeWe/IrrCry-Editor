@@ -65,6 +65,56 @@ bool requireString(const Value& root, std::string_view key, std::string& out, st
     }
     return true;
 }
+
+bool isReservedGeneratedMember(std::string_view name) noexcept {
+    constexpr std::string_view reserved[] = {
+        "on_init", "on_tick", "on_fixed_tick", "on_collision_enter", "on_destroy",
+        "registerClass", "scriptClassEntry", "invokeCustomFunction"
+    };
+    for (const auto candidate : reserved) if (name == candidate) return true;
+    return false;
+}
+
+bool validateCodegenDefinition(const ScriptClassDefinition& definition, std::string* error) {
+    const auto fail = [error](std::string message) {
+        if (error) *error = std::move(message);
+        return false;
+    };
+    if (!ScriptBindingRegistry::isValidClassName(definition.name))
+        return fail("class name '" + definition.name + "' is not a valid identifier");
+    if (definition.classGuid.isZero()) return fail("class '" + definition.name + "' has no class GUID");
+    for (std::size_t i = 0; i < definition.serializeFields.size(); ++i) {
+        const auto& field = definition.serializeFields[i];
+        if (!ScriptBindingRegistry::isValidFieldName(field.name) || isReservedGeneratedMember(field.name))
+            return fail("SerializeField name '" + field.name + "' is not a valid generated member name");
+        if (field.defaultValue.type != field.type)
+            return fail("SerializeField '" + field.name + "' has a default value type that does not match its declaration");
+        for (std::size_t j = i + 1; j < definition.serializeFields.size(); ++j)
+            if (field.name == definition.serializeFields[j].name)
+                return fail("duplicate SerializeField '" + field.name + "'");
+    }
+    for (std::size_t i = 0; i < definition.customFunctions.size(); ++i) {
+        const auto& function = definition.customFunctions[i];
+        if (!ScriptBindingRegistry::isValidFieldName(function.name) || isReservedGeneratedMember(function.name))
+            return fail("custom function name '" + function.name + "' is not a valid generated member name");
+        if (function.parameterTypes.size() > 32)
+            return fail("custom function '" + function.name + "' exceeds the 32-parameter limit");
+        for (const auto& field : definition.serializeFields)
+            if (field.name == function.name)
+                return fail("custom function '" + function.name + "' conflicts with a SerializeField");
+        for (std::size_t j = i + 1; j < definition.customFunctions.size(); ++j)
+            if (function.name == definition.customFunctions[j].name)
+                return fail("duplicate custom function '" + function.name + "'");
+    }
+    for (std::size_t i = 0; i < definition.events.size(); ++i) {
+        if (!ScriptBindingRegistry::isValidFieldName(definition.events[i].name))
+            return fail("event name '" + definition.events[i].name + "' is not a valid identifier");
+        for (std::size_t j = i + 1; j < definition.events.size(); ++j)
+            if (definition.events[i].name == definition.events[j].name)
+                return fail("duplicate event name '" + definition.events[i].name + "'");
+    }
+    return true;
+}
 } // namespace
 
 bool parseEClass(std::string_view json, ScriptClassDefinition& out, std::string* error) {
@@ -192,6 +242,19 @@ bool parseEClass(std::string_view json, ScriptClassDefinition& out, std::string*
                         return false;
                     }
                     function.parameterTypes.push_back(*type);
+                    if (function.parameterTypes.size() > 32) {
+                        if (error) *error = "custom function '" + function.name + "' exceeds the 32-parameter limit";
+                        return false;
+                    }
+                }
+            } else if (params != nullptr) {
+                if (error) *error = "'params' must be an array";
+                return false;
+            }
+            for (const auto& existing : definition.customFunctions) {
+                if (existing.name == function.name) {
+                    if (error) *error = "duplicate custom function '" + function.name + "'";
+                    return false;
                 }
             }
             definition.customFunctions.push_back(std::move(function));
@@ -283,6 +346,19 @@ std::string floatLiteral(float value, const char* suffix) {
     return text;
 }
 
+const char* cppPropertyTypeName(ScriptPropertyType type) noexcept {
+    switch (type) {
+        case ScriptPropertyType::Float: return "Float";
+        case ScriptPropertyType::Int: return "Int";
+        case ScriptPropertyType::Bool: return "Bool";
+        case ScriptPropertyType::Vec2: return "Vec2";
+        case ScriptPropertyType::Vec3: return "Vec3";
+        case ScriptPropertyType::EntityGuid: return "EntityGuid";
+        case ScriptPropertyType::AssetGuid: return "AssetGuid";
+    }
+    return "Float";
+}
+
 void emitLuaDefaultValue(std::ostringstream& out, const ScriptValue& value) {
     switch (value.type) {
         case ScriptPropertyType::Float: out << floatLiteral(value.floatValue, ""); break;
@@ -297,10 +373,7 @@ void emitLuaDefaultValue(std::ostringstream& out, const ScriptValue& value) {
 } // namespace
 
 bool generateLuaClass(const ScriptClassDefinition& definition, std::string& out, std::string* error) {
-    if (!ScriptBindingRegistry::isValidClassName(definition.name)) {
-        if (error) *error = "class name '" + definition.name + "' is not a valid identifier";
-        return false;
-    }
+    if (!validateCodegenDefinition(definition, error)) return false;
     std::ostringstream lua;
     lua << "-- " << definition.name << ".lua — generated by IrrCry Rev. 11 class codegen\n";
     lua << "-- Class GUID: " << definition.classGuid.toString() << " | Base: " << toString(definition.base)
@@ -338,10 +411,7 @@ bool generateLuaClass(const ScriptClassDefinition& definition, std::string& out,
 }
 
 bool generateCppClass(const ScriptClassDefinition& definition, CppClassCodegen& out, std::string* error) {
-    if (!ScriptBindingRegistry::isValidClassName(definition.name)) {
-        if (error) *error = "class name '" + definition.name + "' is not a valid identifier";
-        return false;
-    }
+    if (!validateCodegenDefinition(definition, error)) return false;
     const auto guard = [&] {
         std::string g = definition.name;
         std::transform(g.begin(), g.end(), g.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
@@ -379,7 +449,8 @@ bool generateCppClass(const ScriptClassDefinition& definition, CppClassCodegen& 
     if (!definition.customFunctions.empty()) {
         header << "\n    // CustomFunctions\n";
         for (const auto& function : definition.customFunctions) {
-            header << "    void " << function.name << "(";
+            header << "    [[nodiscard]] bool " << function.name << "(const irrcry::scripting::ScriptContext& ctx";
+            if (!function.parameterTypes.empty()) header << ", ";
             for (std::size_t i = 0; i < function.parameterTypes.size(); ++i) {
                 switch (function.parameterTypes[i]) {
                     case ScriptPropertyType::Float: header << "float p" << (i + 1); break;
@@ -394,6 +465,9 @@ bool generateCppClass(const ScriptClassDefinition& definition, CppClassCodegen& 
             }
             header << ");\n";
         }
+        header << "    static bool invokeCustomFunction(" << definition.name
+               << "& instance, const irrcry::scripting::ScriptContext& ctx, const char* functionName, "
+                  "const irrcry::scripting::ScriptValue* arguments, std::size_t argumentCount) noexcept;\n";
     }
     header << "\n    // Registers this class in the shared binding registry.\n";
     header << "    static void registerClass(irrcry::scripting::ScriptBindingRegistry& registry);\n";
@@ -405,7 +479,8 @@ bool generateCppClass(const ScriptClassDefinition& definition, CppClassCodegen& 
     std::ostringstream source;
     source << "// " << definition.name << ".generated.cpp — generated by IrrCry Rev. 11 class codegen. Do not edit.\n";
     source << "#include \"" << definition.name << ".generated.h\"\n";
-    source << "#include \"scripting/NativeScriptRuntime.h\"\n\n";
+    source << "#include \"scripting/NativeScriptRuntime.h\"\n";
+    source << "#include <array>\n#include <cstddef>\n#include <cstring>\n\n";
     source << "namespace irrcry::game::scripts {\n\n";
     source << "void " << definition.name << "::on_init(const irrcry::scripting::ScriptContext&) {}\n";
     source << "void " << definition.name << "::on_tick(const irrcry::scripting::ScriptContext&, double) {}\n";
@@ -415,7 +490,9 @@ bool generateCppClass(const ScriptClassDefinition& definition, CppClassCodegen& 
     for (const auto& function : definition.customFunctions) {
         // The definition must repeat the declared parameter list, otherwise the
         // generated translation unit does not compile.
-        source << "void " << definition.name << "::" << function.name << "(";
+        source << "bool " << definition.name << "::" << function.name
+               << "(const irrcry::scripting::ScriptContext& ctx";
+        if (!function.parameterTypes.empty()) source << ", ";
         for (std::size_t i = 0; i < function.parameterTypes.size(); ++i) {
             switch (function.parameterTypes[i]) {
                 case ScriptPropertyType::Float: source << "float p" << (i + 1); break;
@@ -428,7 +505,55 @@ bool generateCppClass(const ScriptClassDefinition& definition, CppClassCodegen& 
             }
             if (i + 1 < function.parameterTypes.size()) source << ", ";
         }
-        source << ") { /* TODO: implementation */ }\n";
+        source << ") {\n";
+        source << "    const std::array<irrcry::scripting::ScriptValue, " << function.parameterTypes.size() << "> args{{";
+        for (std::size_t i = 0; i < function.parameterTypes.size(); ++i) {
+            if (i != 0) source << ", ";
+            const auto arg = "p" + std::to_string(i + 1);
+            switch (function.parameterTypes[i]) {
+                case ScriptPropertyType::Float: source << "irrcry::scripting::ScriptValue::makeFloat(" << arg << ")"; break;
+                case ScriptPropertyType::Int: source << "irrcry::scripting::ScriptValue::makeInt(" << arg << ")"; break;
+                case ScriptPropertyType::Bool: source << "irrcry::scripting::ScriptValue::makeBool(" << arg << ")"; break;
+                case ScriptPropertyType::Vec2: source << "irrcry::scripting::ScriptValue::makeVec2(" << arg << ")"; break;
+                case ScriptPropertyType::Vec3: source << "irrcry::scripting::ScriptValue::makeVec3(" << arg << ")"; break;
+                case ScriptPropertyType::EntityGuid: source << "irrcry::scripting::ScriptValue::makeEntityGuid(irrcry::core::EntityId{" << arg << "})"; break;
+                case ScriptPropertyType::AssetGuid: source << "irrcry::scripting::ScriptValue::makeAssetGuid(" << arg << ")"; break;
+            }
+        }
+        source << "}};\n";
+        source << "    return ctx.invokeCustomFunction(irrcry::assetfmt::Guid{" << quoted(definition.classGuid.toString())
+               << "}, " << quoted(function.name) << ", args);\n";
+        source << "}\n";
+    }
+    if (!definition.customFunctions.empty()) {
+        source << "\nbool " << definition.name << "::invokeCustomFunction(" << definition.name
+               << "& instance, const irrcry::scripting::ScriptContext& ctx, const char* functionName, "
+                  "const irrcry::scripting::ScriptValue* arguments, std::size_t argumentCount) noexcept {\n";
+        source << "    if (functionName == nullptr || (argumentCount != 0 && arguments == nullptr)) return false;\n";
+        for (const auto& function : definition.customFunctions) {
+            source << "    if (std::strcmp(functionName, " << quoted(function.name) << ") == 0) {\n";
+            source << "        if (argumentCount != " << function.parameterTypes.size() << ") return false;\n";
+            for (std::size_t i = 0; i < function.parameterTypes.size(); ++i) {
+                source << "        if (arguments[" << i << "].type != irrcry::scripting::ScriptPropertyType::"
+                       << cppPropertyTypeName(function.parameterTypes[i]) << ") return false;\n";
+            }
+            source << "        return instance." << function.name << "(ctx";
+            for (std::size_t i = 0; i < function.parameterTypes.size(); ++i) {
+                const auto arg = "arguments[" + std::to_string(i) + "]";
+                source << ", ";
+                switch (function.parameterTypes[i]) {
+                    case ScriptPropertyType::Float: source << arg << ".floatValue"; break;
+                    case ScriptPropertyType::Int: source << arg << ".intValue"; break;
+                    case ScriptPropertyType::Bool: source << arg << ".boolValue"; break;
+                    case ScriptPropertyType::Vec2: source << arg << ".vec2Value"; break;
+                    case ScriptPropertyType::Vec3: source << arg << ".vec3Value"; break;
+                    case ScriptPropertyType::EntityGuid: source << "static_cast<std::uint64_t>(" << arg << ".intValue)"; break;
+                    case ScriptPropertyType::AssetGuid: source << arg << ".guidValue"; break;
+                }
+            }
+            source << ");\n    }\n";
+        }
+        source << "    return false;\n}\n";
     }
     source << "\nvoid " << definition.name << "::registerClass(irrcry::scripting::ScriptBindingRegistry& registry) {\n";
     source << "    irrcry::scripting::ScriptClassDefinition definition;\n";

@@ -93,6 +93,10 @@ signals:
     void cameraMoved(float x, float y, float z);
     void viewportInitialized(const QString& driverName);
     void assetDropped(const QString& filePath, const QString& assetTag, const QString& assetName, float worldX, float worldY, float worldZ);
+    /** Full v1 drop metadata for registry/plugin-aware spawners. */
+    void assetDroppedDetailed(const QString& guid, const QString& assetTag, const QString& filePath,
+                              const QString& pluginId, const QString& assetName,
+                              float worldX, float worldY, float worldZ);
 
 protected:
     bool event(QEvent* event) override;

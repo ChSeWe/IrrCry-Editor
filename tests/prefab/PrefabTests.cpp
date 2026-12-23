@@ -3,6 +3,7 @@
 #include <cassert>
 #include <filesystem>
 #include <iostream>
+#include <stdexcept>
 #include <unordered_map>
 
 using namespace irrcry::prefab;
@@ -15,6 +16,32 @@ struct Sink final : InstantiationSink {
     bool beginPrefab(const ResolvedPrefab&, std::string*) override { began = true; return true; }
     bool createNode(const PrefabNode&, std::string*) override { ++nodes; return true; }
     void endPrefab(bool ok) noexcept override { committed = ok; }
+};
+
+struct FailingSink final : InstantiationSink {
+    enum class Failure { BeginThrow, CreateReject, CreateThrow } failure;
+    std::size_t nodes{};
+    bool rollbackCalled{};
+    bool committed{};
+    explicit FailingSink(Failure mode) : failure(mode) {}
+    bool beginPrefab(const ResolvedPrefab&, std::string* error) override {
+        if (failure == Failure::BeginThrow) throw std::runtime_error("begin failed");
+        if (error) error->clear();
+        return true;
+    }
+    bool createNode(const PrefabNode&, std::string* error) override {
+        ++nodes;
+        if (nodes == 2 && failure == Failure::CreateThrow) throw std::runtime_error("node failed");
+        if (nodes == 2 && failure == Failure::CreateReject) {
+            if (error) *error = "node rejected";
+            return false;
+        }
+        return true;
+    }
+    void endPrefab(bool ok) noexcept override {
+        committed = ok;
+        rollbackCalled = !ok;
+    }
 };
 
 PrefabNode makeNode(std::string id, std::string parent, std::string name) {
@@ -81,6 +108,18 @@ int main() {
     Sink sink;
     assert(registry.instantiate("prefab.child", sink, &diagnostic));
     assert(sink.began && sink.committed && sink.nodes == 5);
+
+    // Every failed or throwing sink path must receive exactly one rollback callback.
+    for (const auto mode : {FailingSink::Failure::BeginThrow,
+                            FailingSink::Failure::CreateReject,
+                            FailingSink::Failure::CreateThrow}) {
+        FailingSink failing(mode);
+        assert(!registry.instantiate("prefab.child", failing, &diagnostic));
+        assert(failing.rollbackCalled && !failing.committed);
+        if (mode == FailingSink::Failure::BeginThrow) assert(failing.nodes == 0);
+        else assert(failing.nodes == 2);
+        assert(!diagnostic.message.empty());
+    }
 
     const auto json = serialize(child);
     PrefabDefinition roundTrip;

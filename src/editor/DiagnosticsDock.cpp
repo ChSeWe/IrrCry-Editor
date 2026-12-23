@@ -2,11 +2,60 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QTableWidget>
+#include <QTabWidget>
 #include <QStringList>
 #include <utility>
 #include <QVBoxLayout>
+#include <QWidget>
 namespace irrcry::editor {
-DiagnosticsDock::DiagnosticsDock(QWidget* parent):QWidget(parent){auto*root=new QVBoxLayout(this);frameSummary_=new QLabel(QStringLiteral("Frame timing: waiting for viewport samples"),this);renderSummary_=new QLabel(QStringLiteral("Frame capture: waiting for viewport sample"),this);renderSummary_->setWordWrap(true);subsystemSummary_=new QLabel(QStringLiteral("Subsystem timing: waiting for samples"),this);subsystemSummary_->setWordWrap(true);crashPath_=new QLabel(QStringLiteral("Crash reports: not configured"),this);crashPath_->setWordWrap(true);passTable_=new QTableWidget(0,3,this);passTable_->setHorizontalHeaderLabels({QStringLiteral("Pass"),QStringLiteral("Draws"),QStringLiteral("CPU ms")});passTable_->horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);passTable_->horizontalHeader()->setSectionResizeMode(1,QHeaderView::ResizeToContents);passTable_->horizontalHeader()->setSectionResizeMode(2,QHeaderView::ResizeToContents);root->addWidget(frameSummary_);root->addWidget(subsystemSummary_);root->addWidget(renderSummary_);root->addWidget(passTable_,1);root->addWidget(crashPath_);}
+DiagnosticsDock::DiagnosticsDock(QWidget* parent):QWidget(parent){
+    auto* root = new QVBoxLayout(this);
+    tabs_ = new QTabWidget(this);
+    root->addWidget(tabs_);
+
+    auto* profilerPage = new QWidget(tabs_);
+    auto* profilerLayout = new QVBoxLayout(profilerPage);
+    frameSummary_ = new QLabel(QStringLiteral("Frame timing: waiting for viewport samples"), profilerPage);
+    subsystemSummary_ = new QLabel(QStringLiteral("Subsystem timing: waiting for samples"), profilerPage);
+    subsystemSummary_->setWordWrap(true);
+    profilerLayout->addWidget(frameSummary_);
+    profilerLayout->addWidget(subsystemSummary_);
+    profilerLayout->addStretch(1);
+    tabs_->addTab(profilerPage, QStringLiteral("Profiler"));
+
+    auto* debuggerPage = new QWidget(tabs_);
+    auto* debuggerLayout = new QVBoxLayout(debuggerPage);
+    renderSummary_ = new QLabel(QStringLiteral("Frame capture: waiting for viewport sample"), debuggerPage);
+    renderSummary_->setWordWrap(true);
+    passTable_ = new QTableWidget(0, 3, debuggerPage);
+    passTable_->setHorizontalHeaderLabels({QStringLiteral("Pass"), QStringLiteral("Draws"), QStringLiteral("CPU ms")});
+    passTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    passTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    passTable_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    debuggerLayout->addWidget(renderSummary_);
+    debuggerLayout->addWidget(passTable_, 1);
+    tabs_->addTab(debuggerPage, QStringLiteral("Frame Debugger"));
+
+    auto* crashPage = new QWidget(tabs_);
+    auto* crashLayout = new QVBoxLayout(crashPage);
+    crashPath_ = new QLabel(QStringLiteral("Crash reports: not configured"), crashPage);
+    crashPath_->setWordWrap(true);
+    crashLayout->addWidget(crashPath_);
+    crashLayout->addStretch(1);
+    tabs_->addTab(crashPage, QStringLiteral("Crash Reports"));
+}
+
+bool DiagnosticsDock::activateToolPage(const QString& pageName) {
+    if (!tabs_) return false;
+    for (int i = 0; i < tabs_->count(); ++i) {
+        if (tabs_->tabText(i).compare(pageName, Qt::CaseInsensitive) == 0) {
+            tabs_->setCurrentIndex(i);
+            return true;
+        }
+    }
+    return false;
+}
+
 void DiagnosticsDock::updateFrameTiming(const runtime::FrameTimingStats&s){if(s.samples==0||frameSummary_==nullptr)return;frameSummary_->setText(QStringLiteral("Frame pacing: avg %1 ms (%2 FPS) | P50 %3 ms | P95 %4 ms | P99 %5 ms | 1%-low %6 FPS | %7 samples").arg(s.averageMs,0,'f',2).arg(s.averageFps,0,'f',1).arg(s.p50Ms,0,'f',2).arg(s.p95Ms,0,'f',2).arg(s.p99Ms,0,'f',2).arg(s.onePercentLowFps,0,'f',1).arg(static_cast<qulonglong>(s.samples)));}
 void DiagnosticsDock::updateSubsystemTimings(const runtime::Profiler& profiler){
     if(subsystemSummary_==nullptr)return;

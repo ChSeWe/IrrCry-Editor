@@ -430,6 +430,29 @@ bool parseELevel(std::string_view json, LevelDocument& out,
         return false;
     }
     document.sectorSize = sector;
+    if (const auto* environment = root.get("environment"); environment && environment->isObject()) {
+        auto& env = document.environment;
+        auto assignFloat = [&](const char* key, float& destination) {
+            if (const auto* value = environment->get(key); value && value->isNumber()) destination = static_cast<float>(value->number());
+        };
+        auto assignInt = [&](const char* key, int& destination) {
+            if (const auto* value = environment->get(key); value && value->isNumber()) destination = static_cast<int>(value->number());
+        };
+        auto assignBool = [&](const char* key, bool& destination) {
+            if (const auto* value = environment->get(key); value && value->isBool()) destination = value->boolean();
+        };
+        assignFloat("timeOfDay", env.timeOfDay); assignFloat("fogStart", env.fogStart);
+        assignFloat("fogEnd", env.fogEnd); assignFloat("fogDensity", env.fogDensity);
+        assignBool("fogEnabled", env.fogEnabled); assignInt("fogR", env.fogR);
+        assignInt("fogG", env.fogG); assignInt("fogB", env.fogB);
+        const auto wind = numberArray(environment->get("wind"), 3);
+        if (wind.size() == 3) env.wind = {wind[0], wind[1], wind[2]};
+    }
+    if (const auto* terrain = root.get("terrain"); terrain && terrain->isObject()) {
+        if (const auto* visible = terrain->get("visible"); visible && visible->isBool()) document.terrain.visible = visible->boolean();
+        (void)core::json::asString(terrain->get("heightData"), document.terrain.heightData);
+        (void)core::json::asString(terrain->get("paintData"), document.terrain.paintData);
+    }
     if (const auto* entities = root.get("entities"); entities != nullptr && entities->isArray()) {
         for (const auto& entityNode : entities->array()) {
             if (!entityNode.isObject()) {
@@ -507,6 +530,15 @@ std::string serializeELevel(const LevelDocument& document) {
     out << "  \"name\": " << quoted(document.name) << ",\n";
     out << "  \"mode\": " << quoted(toString(document.mode)) << ",\n";
     out << "  \"sectorSize\": " << document.sectorSize << ",\n";
+    const auto& env = document.environment;
+    out << "  \"environment\": { \"timeOfDay\": " << env.timeOfDay
+        << ", \"fogStart\": " << env.fogStart << ", \"fogEnd\": " << env.fogEnd
+        << ", \"fogDensity\": " << env.fogDensity << ", \"fogEnabled\": " << (env.fogEnabled ? "true" : "false")
+        << ", \"fogR\": " << env.fogR << ", \"fogG\": " << env.fogG << ", \"fogB\": " << env.fogB
+        << ", \"wind\": [" << env.wind.x << ", " << env.wind.y << ", " << env.wind.z << "] },\n";
+    out << "  \"terrain\": { \"visible\": " << (document.terrain.visible ? "true" : "false")
+        << ", \"heightData\": " << quoted(document.terrain.heightData)
+        << ", \"paintData\": " << quoted(document.terrain.paintData) << " },\n";
     out << "  \"layers\": [";
     for (std::size_t i = 0; i < document.layers.size(); ++i) {
         const auto& layer = document.layers[i];

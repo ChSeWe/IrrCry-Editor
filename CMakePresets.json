@@ -287,7 +287,7 @@
       "name": "windows-vs2022-editor-release-legacy",
       "displayName": "Windows Visual Studio 2022 - IrrCry Editor Release Legacy SSE2",
       "generator": "Visual Studio 17 2022",
-	  "toolset": "v143,cuda=10.1",
+      "toolset": "v143,cuda=10.1",
       "architecture": "x64",
       "binaryDir": "${sourceDir}/build/presets/windows-vs2022-editor-release-legacy",
       "condition": {
@@ -313,7 +313,9 @@
         "IRRCRY_ENABLE_WORLD_TOOLS": "ON",
         "IRRCRY_ENABLE_DIAGNOSTICS": "ON",
         "IRRCRY_ENABLE_ADVANCED_ANIMATION": "ON",
-        "IRRLICHT_ROOT": "$penv{IRRLICHT_ROOT}"
+        "IRRLICHT_ROOT": "$penv{IRRLICHT_ROOT}",
+        "IRRCRY_PLUGIN_OPENDLSS_NR_CUDA_COMPAT": "ON",
+        "IRRCRY_ENABLE_CUDA_SM30_NR": "ON"
       }
     },
     {
@@ -345,7 +347,9 @@
         "IRRCRY_ENABLE_WORLD_TOOLS": "ON",
         "IRRCRY_ENABLE_DIAGNOSTICS": "ON",
         "IRRCRY_ENABLE_ADVANCED_ANIMATION": "ON",
-        "IRRLICHT_ROOT": "$penv{IRRLICHT_ROOT}"
+        "IRRLICHT_ROOT": "$penv{IRRLICHT_ROOT}",
+        "IRRCRY_PLUGIN_OPENDLSS_NR_CUDA_COMPAT": "OFF",
+        "IRRCRY_ENABLE_CUDA_SM30_NR": "OFF"
       }
     },
     {

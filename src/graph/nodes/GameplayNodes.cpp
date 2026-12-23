@@ -1,6 +1,9 @@
 #include "core/CVarSystem.h"
 #include "core/Logger.h"
 #include "graph/NodeRegistry.h"
+#if defined(IRCRY_HAS_EVENTS) && IRCRY_HAS_EVENTS
+#include "events/LevelEventSystem.h"
+#endif
 
 #include <charconv>
 #include <iomanip>
@@ -282,6 +285,28 @@ void registerGameplayNodes(NodeRegistry& registry) {
             }
         }
     });
+
+#if defined(IRCRY_HAS_EVENTS) && IRCRY_HAS_EVENTS
+    registry.registerNode({
+        "Events:Condition", "Condition (Event)", "Events",
+        "Evaluates a boolean predicate and publishes this node's stable ID as a Flow Graph condition point for Level Events.",
+        false, false,
+        {PortSpec::exec("In"), PortSpec::boolean("Condition", false)},
+        {PortSpec::exec("True"), PortSpec::exec("False"), PortSpec::boolean("Passed", false), PortSpec::integer("PointId", 0)},
+        [](NodeExecutionContext& ctx) {
+            const bool passed = ctx.getInput("Condition").asBool();
+            const std::uint64_t pointId = ctx.node.id.value;
+            events::publishFlowGraphConditionPoint(pointId, passed);
+            ctx.setOutput("Passed", PortValue::makeBool(passed));
+            ctx.setOutput("PointId", PortValue::makeInt(static_cast<std::int64_t>(pointId)));
+            if (ctx.emitEvent) {
+                ctx.emitEvent("FlowGraphCondition", resolveTargetEntity(ctx),
+                              std::to_string(pointId) + (passed ? ":true" : ":false"));
+            }
+            ctx.triggerExec(passed ? "True" : "False");
+        }
+    });
+#endif
 }
 
 } // namespace irrcry::graph

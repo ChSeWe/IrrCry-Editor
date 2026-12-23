@@ -39,13 +39,26 @@ as a CUDA 10.2-only feature by the audit.
 
 NVIDIA's CUDA 10.1 Windows support table lists Windows 10, not Windows 11.
 Therefore the CUDA 10.1 toolchain on Windows 11 is a legacy compatibility
-configuration rather than an officially listed OS combination. CUDA 10.1.243
-adds support for Visual Studio 2019 RTM.
+configuration rather than an officially listed OS combination.
 
-The previously reported NVIDIA 390.157 driver is below the CUDA 10.1 minimum
-(Windows 418.96 / Linux 418.39). Building the plugin is not the same as being
-able to load and execute it: the target must have a sufficiently new
-Kepler-capable driver.
+The initial CUDA 10.1 Windows installation-guide table lists the VS 2019
+16.x preview row. The later CUDA 10.1 Update 1 release notes explicitly add
+Microsoft Visual Studio 2019 RTM and all updates as supported `nvcc` host
+compilers; the pinned CUDA 10.1.243 package is Update 2 and includes that
+compiler support. The project selects the VS 2019/v142 `cl.exe` 19.2x toolset.
+Its VS 2026 wrapper selects that toolset side-by-side with Ninja, but this
+wrapper and Windows 11 remain unverified on the target.
+
+The CUDA 10.1 Windows OS table lists Windows 10 and does not list Windows 11;
+Windows 11 therefore remains a compatibility investigation. The CUDA 10.1.243
+release notes state a Windows driver minimum of 418.96. Building the plugin is
+not the same as being able to load and execute it: the target must have a
+sufficiently new Kepler-capable driver.
+
+Official references:
+- CUDA 10.1 Windows install guide: https://docs.nvidia.com/cuda/archive/10.1/cuda-installation-guide-microsoft-windows/index.html
+- CUDA 10.1.243 release notes (Update 1 compiler support and driver table): https://docs.nvidia.com/cuda/archive/10.1/pdf/CUDA_Toolkit_Release_Notes.pdf
+- NVIDIA legacy GPU compute capability table: https://developer.nvidia.com/cuda/gpus/legacy
 
 ## Verification record
 
@@ -55,9 +68,10 @@ Kepler-capable driver.
   F13, layout, oracle, aggregate host suite and SM30 static audit).
 - Static SM30 audit: 9 CUDA kernel-source files and 5 build files checked;
   0 violations, 0 warnings.
-- Root engine/editor configure and build: not independently verifiable from
-  the supplied archive because its referenced root `cmake/` directory is
-  absent.
+- Root project CMake configure/build: the current archive contains its root
+  `CMakeLists.txt` and `cmake/` tree. The Linux Qt-free root Release build and
+  the pre-Advanced-Authoring source snapshot recorded a historical 61/61 CTest pass (not current v1.2); the editor/engine configure with the product gate
+  OFF remains blocked by the missing external Irrlicht 1.8.5 SDK.
 - Native CUDA device compilation and runtime validation: **not run** because
   this environment has no `nvcc` and no Kepler GPU. The CUDA 10.1 compiler
   build and PBO interoperability must still be exercised on the target.

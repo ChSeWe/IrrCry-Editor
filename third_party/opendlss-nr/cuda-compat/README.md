@@ -134,3 +134,12 @@ targets a different architecture with different instructions, and its
 port implements as primary. The two ports can coexist in the repository: this
 port lives under the plan's own paths (`src/kernels/sm30/`, `src/numeric/`,
 `scripts/build_sm30.sh`) and prefixes every symbol with `nr_sm30_`.
+
+
+## Current root-project verification boundary
+
+The current IrrCry archive contains its root `CMakeLists.txt` and `cmake/` tree.
+The pre-Advanced-Authoring Linux Qt-free source snapshot recorded a 61/61 CTest pass (historical only; not the current v1.2 tree). The GUI/engine
+configure remains blocked by the external Irrlicht 1.8.5 SDK. This result is
+separate from native CUDA `nvcc` compilation and target-device acceptance,
+which remain untested. See the root `doc/audit/BUILD_VERIFICATION.md`.

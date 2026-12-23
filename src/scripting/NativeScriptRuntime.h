@@ -14,7 +14,7 @@
 namespace irrcry::scripting {
 
 /** Rev. 11 GameScripts module ABI version; modules and the runtime must agree. */
-inline constexpr std::uint32_t kNativeScriptModuleAbi = 1;
+inline constexpr std::uint32_t kNativeScriptModuleAbi = 2;
 
 /**
  * One native script class exported by a GameScripts module. Instances are trivially
@@ -31,6 +31,9 @@ struct NativeScriptClassEntry final {
     void (*onFixedTick)(void* instance, const ScriptContext* ctx){nullptr};
     void (*onCollisionEnter)(void* instance, const ScriptContext* ctx){nullptr};
     void (*onDestroy)(void* instance, const ScriptContext* ctx){nullptr};
+    /** Optional typed .eclass CustomFunctions dispatch; false means unknown name/signature. */
+    bool (*invokeCustomFunction)(void* instance, const ScriptContext* ctx, const char* functionName,
+                                 const ScriptValue* arguments, std::size_t argumentCount) noexcept{nullptr};
     /** Returns the required byte count when buffer==nullptr/capacity is too small. */
     std::uint32_t (*serializeState)(void* instance, std::byte* buffer, std::uint32_t capacity){nullptr};
     bool (*restoreState)(void* instance, const std::byte* buffer, std::uint32_t size){nullptr};
@@ -50,6 +53,18 @@ template <typename T>
     entry.onFixedTick = [](void* instance, const ScriptContext* ctx) { if (instance && ctx) static_cast<T*>(instance)->on_fixed_tick(*ctx, ctx->deltaSeconds); };
     entry.onCollisionEnter = [](void* instance, const ScriptContext* ctx) { if (instance && ctx) static_cast<T*>(instance)->on_collision_enter(*ctx, ctx->other); };
     entry.onDestroy = [](void* instance, const ScriptContext* ctx) { if (instance && ctx) static_cast<T*>(instance)->on_destroy(*ctx); };
+    if constexpr (requires(T& object, const ScriptContext& context, const char* functionName,
+                           const ScriptValue* arguments, std::size_t argumentCount) {
+        T::invokeCustomFunction(object, context, functionName, arguments, argumentCount);
+    }) {
+        entry.invokeCustomFunction = [](void* instance, const ScriptContext* ctx, const char* functionName,
+                                        const ScriptValue* arguments, std::size_t argumentCount) noexcept {
+            return instance != nullptr && ctx != nullptr && functionName != nullptr &&
+                   (argumentCount == 0 || arguments != nullptr) &&
+                   static_cast<bool>(T::invokeCustomFunction(*static_cast<T*>(instance), *ctx,
+                                                             functionName, arguments, argumentCount));
+        };
+    }
     entry.serializeState = [](void* instance, std::byte* buffer, std::uint32_t capacity) -> std::uint32_t {
         if (instance == nullptr) return 0;
         const auto needed = static_cast<std::uint32_t>(sizeof(T));
@@ -104,6 +119,10 @@ public:
     void onFixedTick(std::uint64_t handle, const ScriptContext& ctx);
     void onCollisionEnter(std::uint64_t handle, const ScriptContext& ctx);
     void onDestroy(std::uint64_t handle, const ScriptContext& ctx);
+    /** Dispatches a generated .eclass custom function after exact typed-argument validation. */
+    [[nodiscard]] bool invokeCustomFunction(std::uint64_t handle, const ScriptContext& ctx,
+                                            const char* functionName,
+                                            std::span<const ScriptValue> arguments) noexcept;
 
     /** Destroys all instances and unloads the module. */
     void shutdown() noexcept;

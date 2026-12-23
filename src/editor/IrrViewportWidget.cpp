@@ -10,6 +10,10 @@
 #include <QDropEvent>
 #include <QStringList>
 #include <QMimeData>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QCryptographicHash>
+#include <QFileInfo>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPaintEvent>
@@ -669,17 +673,44 @@ void IrrViewportWidget::changeEvent(QEvent* event) {
 }
 
 void IrrViewportWidget::dragEnterEvent(QDragEnterEvent* event) {
-    if (event->mimeData() && event->mimeData()->hasFormat("application/x-irrcry-asset"))
+    const auto* mime = event ? event->mimeData() : nullptr;
+    if (mime && (mime->hasFormat("application/x-engine-asset") || mime->hasFormat("application/x-irrcry-asset")))
         event->acceptProposedAction();
     else
         event->ignore();
 }
 
 void IrrViewportWidget::dropEvent(QDropEvent* event) {
-    if (!event->mimeData() || !event->mimeData()->hasFormat("application/x-irrcry-asset")) { event->ignore(); return; }
-    const QString payload = QString::fromUtf8(event->mimeData()->data("application/x-irrcry-asset"));
-    const QStringList parts = payload.split(QLatin1Char('\n'));
-    if (parts.size() < 3 || parts[0].isEmpty()) { event->ignore(); return; }
+    if (!event || !event->mimeData()) { if (event) event->ignore(); return; }
+    QString filePath, assetTag, assetName, assetGuid, pluginId;
+    const auto* mime = event->mimeData();
+    if (mime->hasFormat("application/x-engine-asset")) {
+        const QByteArray bytes = mime->data("application/x-engine-asset");
+        if (bytes.isEmpty() || bytes.size() > 64 * 1024) { event->ignore(); return; }
+        QJsonParseError parseError;
+        const auto document = QJsonDocument::fromJson(bytes, &parseError);
+        if (parseError.error != QJsonParseError::NoError || !document.isObject()) { event->ignore(); return; }
+        const auto object = document.object();
+        if (object.value(QStringLiteral("schemaVersion")).toInt(-1) != 1) { event->ignore(); return; }
+        assetGuid = object.value(QStringLiteral("guid")).toString().trimmed();
+        assetTag = object.value(QStringLiteral("type")).toString().trimmed();
+        filePath = object.value(QStringLiteral("path")).toString().trimmed();
+        pluginId = object.value(QStringLiteral("pluginId")).toString().trimmed();
+        assetName = object.value(QStringLiteral("name")).toString().trimmed();
+        if (assetGuid.isEmpty() || assetGuid.size() > 128 || assetTag.isEmpty() || assetTag.size() > 128 ||
+            filePath.isEmpty() || assetName.size() > 512 || pluginId.size() > 128) {
+            event->ignore(); return;
+        }
+    } else if (mime->hasFormat("application/x-irrcry-asset")) {
+        // Compatibility path for older editor builds and third-party asset browsers.
+        const QString payload = QString::fromUtf8(mime->data("application/x-irrcry-asset"));
+        const QStringList parts = payload.split(QLatin1Char('\n'));
+        if (parts.size() < 3 || parts[0].isEmpty()) { event->ignore(); return; }
+        filePath = parts[0].trimmed(); assetTag = parts[1].trimmed(); assetName = parts[2].trimmed();
+        const QByteArray canonical = QFileInfo(filePath).absoluteFilePath().toUtf8();
+        const QByteArray digest = QCryptographicHash::hash(canonical, QCryptographicHash::Sha256).toHex().left(32);
+        assetGuid = QString::fromLatin1(digest);
+    } else { event->ignore(); return; }
     // Resolve the drop point from the active viewport camera. Prefer the terrain
     // surface; otherwise intersect the world ground plane (Y=0). This keeps
     // placement tied to the actual cursor rather than a hard-coded origin.
@@ -705,7 +736,9 @@ void IrrViewportWidget::dropEvent(QDropEvent* event) {
         m_driver->setViewPort({0, 0, m_lastPhysicalSize.width(), m_lastPhysicalSize.height()});
     }
     if (!hit) placement = {0.0f, 0.0f, 0.0f};
-    emit assetDropped(parts[0], parts[1], parts[2], placement.x, placement.y, placement.z);
+    emit assetDropped(filePath, assetTag, assetName, placement.x, placement.y, placement.z);
+    emit assetDroppedDetailed(assetGuid, assetTag, filePath, pluginId, assetName,
+                              placement.x, placement.y, placement.z);
     event->acceptProposedAction();
 }
 
